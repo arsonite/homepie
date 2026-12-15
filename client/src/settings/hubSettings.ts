@@ -30,29 +30,31 @@ interface HubSettings {
     simpleLogin: boolean; // The plain username/password form instead of the lockscreen
 }
 
-const STORAGE_KEY = 'homepie-hub-settings';
+// v2: everything is on by default, so the choices stored under the old key (off by default) are not carried over
+const STORAGE_KEY = 'homepie-hub-settings-v2';
 
 const DEFAULTS: HubSettings = {
-    keepSignedIn: false,
-    rememberUsername: false,
+    keepSignedIn: true,
+    rememberUsername: true,
     savedUsername: '',
-    simpleLogin: false,
+    simpleLogin: true,
 };
 
 const read = (): HubSettings => {
     try {
         const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Partial<HubSettings>;
         return {
-            keepSignedIn: stored.keepSignedIn === true,
-            rememberUsername: stored.rememberUsername === true,
+            keepSignedIn: stored.keepSignedIn ?? DEFAULTS.keepSignedIn,
+            rememberUsername: stored.rememberUsername ?? DEFAULTS.rememberUsername,
             savedUsername: typeof stored.savedUsername === 'string' ? stored.savedUsername.slice(0, 64) : '',
-            simpleLogin: stored.simpleLogin === true,
+            simpleLogin: stored.simpleLogin ?? DEFAULTS.simpleLogin,
         };
     } catch {
         return DEFAULTS;
     }
 };
 
+localStorage.removeItem('homepie-hub-settings');
 let current: HubSettings = read();
 const listeners = new Set<() => void>();
 

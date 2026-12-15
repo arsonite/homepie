@@ -126,7 +126,7 @@ The start, stop and is-running scripts need the teatype environment, like the cl
     with the right password, and the lockscreen shows a countdown. Trade-off: anyone who knows a username can block it
     for 10 minutes; a blocked login resets itself, there is no unblock command.
 -   5 failed logins per client lock login for 15 minutes.
--   **Hub settings** (gear next to your name, stored per device in the browser): plain username/password form instead
+-   **Hub settings** (gear next to your name, stored per device in the browser, **all on by default**, switch them off there): plain username/password form instead
     of the lockscreen (browsers can autofill it), remember the username, and *keep me signed in until I log out*
     (400 day cookie, renewed on use, ended by logout or a password change). The password is never stored.
 
