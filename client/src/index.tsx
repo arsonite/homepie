@@ -39,10 +39,10 @@ document.documentElement.dataset.theme = 'dark';
 /**
  * Function to conditionally wrap a component in React's StrictMode.
  * @param {boolean} strict_mode - A flag indicating whether to enable StrictMode.
- * @param {JSX.Element} component - The React component to be conditionally wrapped.
- * @returns {JSX.Element} The component wrapped in StrictMode if strict_mode is true, otherwise the component itself.
+ * @param {React.JSX.Element} component - The React component to be conditionally wrapped.
+ * @returns {React.JSX.Element} The component wrapped in StrictMode if strict_mode is true, otherwise the component itself.
  */
-const conditionalStrictMode = (strict_mode: boolean, component: JSX.Element): JSX.Element => {
+const conditionalStrictMode = (strict_mode: boolean, component: React.JSX.Element): React.JSX.Element => {
     // Check if strict_mode is true
     return strict_mode ? (
         <React.StrictMode>{component}</React.StrictMode> // If true, wrap the component in React.StrictMode
@@ -85,7 +85,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
      */
     conditionalStrictMode(
         STRICT_MODE,
-        <BrowserRouter>
+        <BrowserRouter future={{ v7_relativeSplatPath: true, v7_startTransition: true }}>
             <AuthProvider>
                 <Platform />
             </AuthProvider>

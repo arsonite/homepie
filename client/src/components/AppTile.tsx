@@ -39,7 +39,7 @@ interface AppTileProps {
 /**
  * Clickable tile that navigates to an app under /<name>/.
  */
-const AppTile: React.FC<AppTileProps> = ({ app, onHover }: AppTileProps): JSX.Element => {
+const AppTile: React.FC<AppTileProps> = ({ app, onHover }: AppTileProps): React.JSX.Element => {
     const iconRef = useRef<HTMLSpanElement>(null);
     // The icon is used as a mask, so it takes the color of the tile (also while hovered)
     const style = { '--app-color': app.color, '--app-icon': `url(${Path.getIconPath('apps', app.name)})` } as React.CSSProperties;

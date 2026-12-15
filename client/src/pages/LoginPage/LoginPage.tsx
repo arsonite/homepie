@@ -28,7 +28,7 @@ import { useHubSettings } from '@/settings/hubSettings.ts';
 /**
  * The login: the lockscreen, or the plain form if the hub setting of this device asks for it.
  */
-const LoginPage: React.FC = (): JSX.Element => {
+const LoginPage: React.FC = (): React.JSX.Element => {
     const { simpleLogin } = useHubSettings();
     return simpleLogin ? <SimpleLogin /> : <LockScreen />;
 };

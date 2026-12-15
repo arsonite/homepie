@@ -36,7 +36,7 @@ import './_style/Platform.scss';
  * for unauthenticated requests to an app subdomain) or else on the hub. Only apps from the registry are accepted, so
  * that /login cannot be abused as an open redirect.
  */
-const PostLoginRedirect: React.FC = (): JSX.Element => {
+const PostLoginRedirect: React.FC = (): React.JSX.Element => {
     const [searchParams] = useSearchParams();
     const app = EXTERNAL_APPS.find((candidate) => candidate.name === searchParams.get('app'));
 
@@ -49,7 +49,7 @@ const PostLoginRedirect: React.FC = (): JSX.Element => {
     return app ? <React.Fragment /> : <Navigate replace to='/hub' />;
 };
 
-const Platform: React.FC = (): JSX.Element => {
+const Platform: React.FC = (): React.JSX.Element => {
     const { status } = useAuth();
 
     const login: boolean = status === 'authenticated';

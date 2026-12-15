@@ -52,7 +52,7 @@ const MIN_FONT_SIZE_IN_REM = 2.5; // Minimum font size in rem units
 // TODO: Fix particles performance issues on rerender/make proper deconstruction
 // TODO: Implement different display box for username, so that i can shift to the top and also fix spacing
 // Implement parallax effect
-const LockScreen: React.FC = (): JSX.Element => {
+const LockScreen: React.FC = (): React.JSX.Element => {
     const { login } = useAuth(); // Logging in flips the platform to the authenticated routes
 
     // State to track active input
@@ -372,7 +372,9 @@ const LockScreen: React.FC = (): JSX.Element => {
                         <div
                             className={`display-text-letter unintialized${isError ? ' error' : ''}`}
                             key={index}
-                            ref={(element) => (letterRefs.current[index] = element)}
+                            ref={(element) => {
+                                letterRefs.current[index] = element;
+                            }}
                         >
                             <Icon src={['common', 'asterisk']} />
                         </div>
@@ -390,7 +392,9 @@ const LockScreen: React.FC = (): JSX.Element => {
                         <div
                             className={`display-text-letter unintialized${isError ? ' error' : ''}`}
                             key={index}
-                            ref={(element) => (letterRefs.current[index] = element)}
+                            ref={(element) => {
+                                letterRefs.current[index] = element;
+                            }}
                         >
                             {letter}
                         </div>

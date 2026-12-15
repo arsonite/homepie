@@ -40,9 +40,9 @@ interface LoadingProps {
  * Loading component to display a loading animation based on the provided props.
  *
  * @param {LoadingProps} props - Props to configure the loading component.
- * @returns {JSX.Element | null} - Returns the loading animation or null if not loading.
+ * @returns {React.JSX.Element | null} - Returns the loading animation or null if not loading.
  */
-const Loading: React.FC<LoadingProps> = (props: LoadingProps): JSX.Element | null => {
+const Loading: React.FC<LoadingProps> = (props: LoadingProps): React.JSX.Element | null => {
     // If loading is false, do not render anything
     if (!props.loading) {
         return null;

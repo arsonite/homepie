@@ -52,9 +52,9 @@ interface IconProps {
  * Icon component to render SVG icons with optional animation and error handling.
  *
  * @param {IconProps} props - Properties passed to the component
- * @returns {JSX.Element} The rendered Icon component
+ * @returns {React.JSX.Element} The rendered Icon component
  */
-const Icon: React.FC<IconProps> = (props: IconProps): JSX.Element => {
+const Icon: React.FC<IconProps> = (props: IconProps): React.JSX.Element => {
     // State to manage alternative sources for the SVG
     const [alternative_src, setAlternativeSrc] = useState<string[]>([]);
     // State to track the error loop count

@@ -16,7 +16,7 @@
  */
 
 // React imports
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 
 // API
 import { useAuth } from '@/api/AuthContext.tsx';
@@ -42,12 +42,6 @@ const Hub: React.FC = () => {
     const { keepSignedIn, logout, setKeepSignedIn, username } = useAuth();
     const { rememberUsername, simpleLogin } = useHubSettings();
     const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
-
-    // React 18 drops the boolean `inert` prop of the Tea sidebar, so keep the closed sheet unfocusable here
-    useEffect(() => {
-        const sheet = document.querySelector('#hub-settings .tea-sidebar');
-        if (sheet) sheet.toggleAttribute('inert', !settingsOpen);
-    }, [settingsOpen]);
 
     const [hoveredApp, setHoveredApp] = useState<ExternalApp | null>(null);
     const [focus, setFocus] = useState<ParticleFocus | undefined>(undefined);

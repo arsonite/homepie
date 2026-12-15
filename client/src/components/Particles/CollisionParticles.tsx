@@ -65,7 +65,7 @@ const CollisionParticles: React.FC<CollisionParticlesProps> = (props) => {
     const effectRef = useRef<Effect | null>(null);
 
     // Reference to store the animation frame ID for cancellation
-    const animationFrameRef = useRef<number>();
+    const animationFrameRef = useRef<number | undefined>(undefined);
 
     /**
      * Initializes the canvas size and sets up the particle effect.

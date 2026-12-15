@@ -42,7 +42,7 @@ const PASSWORD_ID = 'simple-login-password';
  * The plain login: username, password and a button, in a real form with the attributes that make the password manager of
  * the browser save and fill the login. An alternative to the lockscreen (setting of the hub, per device).
  */
-const SimpleLogin: React.FC = (): JSX.Element => {
+const SimpleLogin: React.FC = (): React.JSX.Element => {
     const { login } = useAuth(); // Logging in flips the platform to the authenticated routes
     const { rememberUsername, savedUsername } = useHubSettings();
 

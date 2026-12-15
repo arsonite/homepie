@@ -43,7 +43,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
  * Keeps track of the server-side session. The session cookie is HttpOnly, so the only way to know whether the user is
  * logged in is to ask the auth server.
  */
-const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }): JSX.Element => {
+const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }): React.JSX.Element => {
     const [status, setStatus] = useState<AuthStatus>('loading');
     const [username, setUsername] = useState<string | null>(null);
     const [keepSignedIn, setKept] = useState<boolean>(false);
