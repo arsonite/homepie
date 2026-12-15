@@ -24,16 +24,19 @@
 
 const AUTH_API_ROUTE = '/api/auth';
 
-type AuthFailure = 'blocked' | 'invalid' | 'rate-limited' | 'unreachable';
+type AuthFailure = 'blocked' | 'closed' | 'invalid' | 'invite' | 'rate-limited' | 'rejected' | 'taken' | 'unreachable';
 
 class AuthError extends Error {
     public readonly attemptsLeft: number | null;
     /** Seconds until the user may try again, set when the failed attempts are used up */
     public readonly blockedFor: number | null;
     public readonly failure: AuthFailure;
+    /** Why the server refused to create the account (a rule of the username or password), if it said so */
+    public readonly reason: string | null;
 
-    public constructor(failure: AuthFailure, attemptsLeft: number | null = null, blockedFor: number | null = null) {
+    public constructor(failure: AuthFailure, attemptsLeft: number | null = null, blockedFor: number | null = null, reason: string | null = null) {
         super(failure);
+        this.reason = reason;
         this.attemptsLeft = attemptsLeft;
         this.blockedFor = blockedFor;
         this.failure = failure;
@@ -104,6 +107,66 @@ const login = async (username: string, password: string, remember = false): Prom
     return { keepSignedIn: remember, userId: data.user_id ?? null, username: data.username ?? username };
 };
 
+interface RegistrationOptions {
+    /** Whether the login screen should offer to create an account */
+    invite_required: boolean;
+    registration: boolean;
+}
+
+/**
+ * Asks whether accounts can be created from the login screen, and whether that needs an invite code.
+ */
+const getRegistrationOptions = async (): Promise<RegistrationOptions> => {
+    try {
+        const response = await fetch(`${AUTH_API_ROUTE}/config`, { credentials: 'same-origin' });
+        if (response.ok) {
+            return (await response.json()) as RegistrationOptions;
+        }
+    } catch {
+        // Without an answer the button is not offered
+    }
+    return { invite_required: false, registration: false };
+};
+
+/**
+ * Creates an account and logs in with it (the server sets the session cookie).
+ *
+ * @throws {AuthError} If registration is closed, the invite code is wrong, the name is taken or violates the rules.
+ */
+const register = async (username: string, password: string, invite: string, remember = false): Promise<Session> => {
+    let response: Response;
+    try {
+        response = await fetch(`${AUTH_API_ROUTE}/register`, {
+            body: JSON.stringify({ invite, password, remember, username }),
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            method: 'POST',
+        });
+    } catch {
+        throw new AuthError('unreachable');
+    }
+
+    if (response.status === 429) {
+        throw new AuthError('rate-limited');
+    }
+    if (response.status === 403) {
+        const data = (await response.json().catch(() => ({}))) as { detail?: string };
+        throw new AuthError(data.detail === 'Invalid invite code' ? 'invite' : 'closed', null, null, data.detail ?? null);
+    }
+    if (response.status === 409) {
+        throw new AuthError('taken');
+    }
+    if (response.status === 422) {
+        const data = (await response.json().catch(() => ({}))) as { detail?: unknown };
+        throw new AuthError('rejected', null, null, typeof data.detail === 'string' ? data.detail : null);
+    }
+    if (!response.ok) {
+        throw new AuthError('unreachable');
+    }
+    const data = (await response.json()) as { user_id?: string; username?: string };
+    return { keepSignedIn: remember, userId: data.user_id ?? null, username: data.username ?? username };
+};
+
 /**
  * Changes whether the current session lasts until logout.
  *
@@ -136,6 +199,7 @@ const logout = async (): Promise<void> => {
 };
 
 export type { Session };
-export { AuthError, getSession, login, logout, setKeepSignedIn };
+export type { RegistrationOptions };
+export { AuthError, getRegistrationOptions, getSession, login, logout, register, setKeepSignedIn };
 
 export type { AuthFailure };

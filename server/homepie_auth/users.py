@@ -57,6 +57,10 @@ class UserError(ValueError):
     """Invalid input for a user operation, the message is safe to show to the operator."""
 
 
+class UserLimitError(UserError):
+    """Creating the user would exceed the maximum number of users."""
+
+
 @dataclass(frozen=True)
 class User:
     id: str
@@ -108,12 +112,14 @@ class UserStore:
         self._load()
         return self._read_raw().get("legacy_owner")
 
-    def add(self, username: str, password: str) -> None:
+    def add(self, username: str, password: str, max_users: int | None = None) -> None:
         username = validate_username(username)
         validate_password(password)
         with self._transaction() as raw:
             if username in raw["users"]:
                 raise UserError(f"User '{username}' already exists.")
+            if max_users is not None and len(raw["users"]) >= max_users:
+                raise UserLimitError("The limit of users is reached.")
             raw["users"][username] = self._entry(password, datetime.now(timezone.utc).isoformat(), uuid.uuid4().hex)
 
     def set_password(self, username: str, password: str) -> None:

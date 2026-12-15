@@ -95,6 +95,10 @@ class Settings:
     data_path: Path
     # Development: cookies work on plain http://localhost / http://<lan ip> (no Secure flag, no domain)
     dev: bool = False
+    # Creating an account from the login screen: on/off, a code the visitor must know (empty: none), and a cap on all users
+    invite_code: str = ""
+    max_users: int = 25
+    registration_enabled: bool = True
 
     @property
     def allowed_origin_suffix(self) -> str:
@@ -119,6 +123,9 @@ def get_settings() -> Settings:
         dev=dev,
         domain=env.get("HOMEPIE_DOMAIN", "homepie.net"),
         host=env.get("HOMEPIE_AUTH_HOST", "127.0.0.1"),
+        invite_code=env.get("HOMEPIE_AUTH_INVITE_CODE", "").strip(),
+        max_users=max(1, int(env.get("HOMEPIE_AUTH_MAX_USERS", "25"))),
+        registration_enabled=_as_bool(env.get("HOMEPIE_AUTH_REGISTRATION"), True),
         failed_attempts_file=runtime_path / "failed-logins.json",
         key_file=secrets_path / "users.key",
         max_failed_attempts=max(1, int(env.get("HOMEPIE_AUTH_MAX_FAILED_ATTEMPTS", "3"))),

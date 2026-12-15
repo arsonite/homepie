@@ -16,7 +16,13 @@
  */
 
 // React imports
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+
+// API
+import { getRegistrationOptions, RegistrationOptions } from '@/api/auth.ts';
+
+// Components
+import { TeaButton } from '@teatype/components/input/TeaButton';
 
 // Pages
 import LockScreen from '@/pages/LoginPage/LockScreen.tsx';
@@ -26,11 +32,33 @@ import SimpleLogin from '@/pages/LoginPage/SimpleLogin.tsx';
 import { useHubSettings } from '@/settings/hubSettings.ts';
 
 /**
- * The login: the lockscreen, or the plain form if the hub setting of this device asks for it.
+ * The login: the lockscreen, or the plain form if the hub setting of this device asks for it. Creating an account
+ * always uses the plain form (the lockscreen can not type a new password twice), where the server allows it.
  */
 const LoginPage: React.FC = (): React.JSX.Element => {
     const { simpleLogin } = useHubSettings();
-    return simpleLogin ? <SimpleLogin /> : <LockScreen />;
+    const [registering, setRegistering] = useState<boolean>(false);
+    const [registration, setRegistration] = useState<RegistrationOptions>({ invite_required: false, registration: false });
+
+    useEffect(() => {
+        void getRegistrationOptions().then(setRegistration);
+    }, []);
+
+    if (simpleLogin || registering) {
+        return <SimpleLogin onRegistering={setRegistering} registering={registering} registration={registration} />;
+    }
+    return (
+        <React.Fragment>
+            <LockScreen />
+            {registration.registration && (
+                <div id='login-register-link'>
+                    <TeaButton onClick={() => setRegistering(true)} size='small' type='button' variant='borderless'>
+                        Register a new user
+                    </TeaButton>
+                </div>
+            )}
+        </React.Fragment>
+    );
 };
 
 export default LoginPage;

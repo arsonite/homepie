@@ -18,15 +18,15 @@
 #################### START CMD PARSE ####################
 #########################################################
 
-# Usage: ./setup-data-dirs [homepie|lockkliye|teatype|tickfit|all]
+# Usage: ./setup-data-dirs [homepie|knitpick|lockkliye|teatype|tickfit|all]
 target="${1:-all}"
 
 case "$target" in
-    homepie | lockkliye | teatype | tickfit | all) ;;
+    homepie | knitpick | lockkliye | teatype | tickfit | all) ;;
     *)
         echo
         echo "Unknown project '$target'."
-        echo "Usage: ./setup-data-dirs [homepie|lockkliye|teatype|tickfit|all]"
+        echo "Usage: ./setup-data-dirs [homepie|knitpick|lockkliye|teatype|tickfit|all]"
         echo
         exit 1
         ;;
@@ -92,6 +92,10 @@ fi
 
 if [ "$target" = "tickfit" ] || [ "$target" = "all" ]; then
     setup_project tickfit "$TICKFIT_DATA_PATH" "$TICKFIT_RUNTIME_PATH" "$TICKFIT_SECRETS_PATH" "$TICKFIT_TEMP_PATH"
+fi
+
+if [ "$target" = "knitpick" ] || [ "$target" = "all" ]; then
+    setup_project knitpick "$KNITPICK_DATA_PATH" "$KNITPICK_RUNTIME_PATH" "$KNITPICK_SECRETS_PATH" "$KNITPICK_TEMP_PATH"
 fi
 
 if [ "$target" = "teatype" ] || [ "$target" = "all" ]; then

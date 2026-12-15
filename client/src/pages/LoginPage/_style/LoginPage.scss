@@ -333,3 +333,14 @@
         }
     }
 }
+
+#login-register-link {
+    position: fixed;
+    right: 0;
+    bottom: 1rem;
+    left: 0;
+    z-index: $global_z_login_page_display_text + 1;
+
+    display: flex;
+    justify-content: center;
+}

@@ -148,6 +148,31 @@ class SessionStore:
             raise
 
 
+class RegistrationLimiter:
+    """Every try to create an account (successful or not) counts per client, so nobody can fill the server with users."""
+
+    def __init__(self, max_per_client: int = 5, window_seconds: int = 3600) -> None:
+        self._lock = threading.Lock()
+        self._max = max_per_client
+        self._tries: dict[str, deque[float]] = defaultdict(deque)
+        self._window = window_seconds
+
+    def take(self, client: str) -> int:
+        """Counts a try and returns 0, or the seconds to wait if the client is over the limit (the try is not counted then)."""
+        now = time.time()
+        with self._lock:
+            tries = self._tries[client]
+            while tries and now - tries[0] >= self._window:
+                tries.popleft()
+            if len(tries) >= self._max:
+                return max(1, int(tries[0] + self._window - now) + 1)
+            tries.append(now)
+            if len(self._tries) > 10_000:
+                for key in [key for key, value in self._tries.items() if not value or now - value[-1] >= self._window]:
+                    del self._tries[key]
+            return 0
+
+
 class LoginRateLimiter:
     """
     Counts failed logins per (client, username) and per client within a sliding window. Per username alone would

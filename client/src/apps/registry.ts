@@ -48,6 +48,14 @@ const EXTERNAL_APPS: readonly ExternalApp[] = [
         gradient: ['#5ae07f', '#30d158'],
         name: 'tickfit',
     },
+    {
+        description: 'Your digital wardrobe, outfits and what to wear today',
+        displayName: 'Knitpick',
+        // The accent of Knitpick (purple) and its lighter hover shade
+        color: '#bf5af2',
+        gradient: ['#d08bf6', '#bf5af2'],
+        name: 'knitpick',
+    },
 ];
 
 const BASE_DOMAIN = 'homepie.net';

@@ -32,6 +32,8 @@ interface AuthContextValue {
     /** Logs in, as a session that stays if "keep me signed in" is on for this device */
     login: (username: string, password: string) => Promise<void>;
     logout: () => Promise<void>;
+    /** Creates an account and logs in with it */
+    register: (username: string, password: string, invite: string) => Promise<void>;
     setKeepSignedIn: (keep: boolean) => Promise<void>;
     status: AuthStatus;
     username: string | null;
@@ -70,6 +72,13 @@ const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }): Re
         setStatus('authenticated');
     }, []);
 
+    const register = useCallback(async (name: string, password: string, invite: string): Promise<void> => {
+        const session = await AuthAPI.register(name, password, invite, getSettings().keepSignedIn);
+        setUsername(session.username);
+        setKept(session.keepSignedIn);
+        setStatus('authenticated');
+    }, []);
+
     const setKeepSignedIn = useCallback(async (keep: boolean): Promise<void> => {
         const kept = await AuthAPI.setKeepSignedIn(keep);
         if (kept !== null) {
@@ -86,8 +95,8 @@ const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }): Re
     }, []);
 
     const value = useMemo(
-        () => ({ keepSignedIn, login, logout, setKeepSignedIn, status, username }),
-        [keepSignedIn, login, logout, setKeepSignedIn, status, username]
+        () => ({ keepSignedIn, login, logout, register, setKeepSignedIn, status, username }),
+        [keepSignedIn, login, logout, register, setKeepSignedIn, status, username]
     );
 
     return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

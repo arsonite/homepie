@@ -14,7 +14,7 @@
 from teatype.db.hsdb.core import HSDBAttribute, HSDBModel
 
 # A person who can log in to homepie. The id of the entry IS the user id that all the data of the apps is tagged with
-# (user_id of lockkliye and tickfit). Nothing secret is in here: the passwords stay in the encrypted users.json of the auth
+# (user_id of lockkliye, tickfit and knitpick). Nothing secret is in here: the passwords stay in the encrypted users.json of the auth
 # server, which this database only mirrors (homepie_server.py), so a broken database can never lock anybody out.
 class User(HSDBModel):
     active       = HSDBAttribute(bool, required=True, description='False once the user was deleted from the auth server, the entry stays so its id is never reused')

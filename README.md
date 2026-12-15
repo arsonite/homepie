@@ -48,6 +48,7 @@
 browser ─► Cloudflare DNS ─► router (80/443) ─► nginx ─┬─ homepie.net           landing page (client/build)
                                                        ├─ lockkliye.homepie.net ─► 127.0.0.1:8101
                                                        ├─ tickfit.homepie.net   ─► 127.0.0.1:8104
+                                                       ├─ knitpick.homepie.net  ─► 127.0.0.1:8105
                                                        └─ <app>.homepie.net     ─► see nginx/conf.d/00-homepie-apps.conf
                          every request is checked first by the auth server (FastAPI, 127.0.0.1:8888)
 ```
@@ -130,6 +131,22 @@ The start, stop and is-running scripts need the teatype environment, like the cl
     of the lockscreen (browsers can autofill it), remember the username, and *keep me signed in until I log out*
     (400 day cookie, renewed on use, ended by logout or a password change). The password is never stored.
 
+### Registering new users
+
+The login screen offers **Register a new user** (username, password twice, invite code if one is set). The server
+creates the user, logs it in and the user gets an empty data space in every app (see below). Same username and password
+rules as `manage-users`. Settings in `.env` (restart the auth server, `deploy auth`):
+
+| Variable                       | Effect                                                              |
+| ------------------------------ | ------------------------------------------------------------------- |
+| `HOMEPIE_AUTH_REGISTRATION`    | `false` hides the button and refuses `POST /api/auth/register`      |
+| `HOMEPIE_AUTH_INVITE_CODE`     | Visitors must enter this code to register (empty: anyone can)       |
+| `HOMEPIE_AUTH_MAX_USERS`       | Registration stops once this many users exist (default 25)          |
+
+The endpoint is public, so it is throttled: 5 tries per client and hour (auth server) plus the nginx login limit.
+**Trade-off:** with an empty invite code anybody who finds the site can create accounts that use your disk and CPU. Set an
+invite code, or turn registration off, once you do not need it.
+
 ### Several users and data separation
 
 Every user has a stable id (in `users.json`; the oldest user is the *legacy owner*). The data of all apps is separated by it:
@@ -140,7 +157,8 @@ Every user has a stable id (in `users.json`; the oldest user is the *legacy owne
 -   Apps use `hsdb.init(..., tenancy=signed_header_owner(<key file>))` (teatype). Every entry carries `user_id`; reads
     and writes only touch the own entries, requests without a valid assertion get `401`.
 -   Existing data is stamped with the legacy owner's id by the migrations `lockkliye/migrations/0001_owned_by_user.py`
-    and `tickfit/migrations/0008_owned_by_user.py`. **Back up `/var/lib/hsdb` before the first start.**
+    and `tickfit/migrations/0008_owned_by_user.py`. **Back up `/var/lib/hsdb` before the first start.** Knitpick has
+    no data from before there were users, so it needs no migration.
 -   The frontend asks `/_homepie/me` (answered by nginx) and gives other users separate IndexedDB names
     (`<name>--<userId>`); the legacy owner keeps the old names. Service workers never cache `/hsdb/` or `/_homepie/`.
 -   The user list is mirrored into the HSDB `homepie` (model `User`, `id` = user id, no secrets) by
@@ -158,7 +176,7 @@ are in `nginx/snippets/homepie-*.conf` and `nginx/conf.d/00-homepie-hardening.co
 [`.env.template`](.env.template) defines all settings; the scripts copy it to the git-ignored `.env` on first use and
 never overwrite your values (precedence: environment > `.env` > `DEFAULT_*`).
 
-Runtime data of every project lives in `/var/lib/<project>` (`homepie`, `lockkliye`, `teatype`, `tickfit`), never in the repo:
+Runtime data of every project lives in `/var/lib/<project>` (`homepie`, `knitpick`, `lockkliye`, `teatype`, `tickfit`), never in the repo:
 `run/` (pids, logs, sessions), `secrets/` (mode 700), `tmp/`. `setup-data-dirs [project|all]` creates them.
 
 ### Adding an app
@@ -232,6 +250,7 @@ differs from the public IP (CGNAT), port forwarding cannot work, use a Cloudflar
 | Login always fails                        | No user yet (`manage-users list`), or a prod-mode auth server used with `client/start --env dev` |
 | Asked to log in again on every subdomain  | Auth server was started with `--dev`, or `HOMEPIE_AUTH_COOKIE_DOMAIN` is not `.homepie.net` |
 | `429` on login / "try again in 10:00"     | 3 wrong passwords block the user for 10 minutes, 5 failures per client lock login for 15 |
+| "No accounts can be created" / no register button | `HOMEPIE_AUTH_REGISTRATION=false` or `HOMEPIE_AUTH_MAX_USERS` reached (`manage-users list`) |
 | `401` from `/hsdb/...` on an app          | No valid assertion: not logged in, or opened by IP instead of `<app>.homepie.net`   |
 | `502` on `<app>.homepie.net`              | The app is not running on the port from `00-homepie-apps.conf`                     |
 | Hub shown instead of the app              | App missing in `00-homepie-apps.conf` (or nginx not reloaded)                      |

@@ -379,3 +379,56 @@ def test_subdomain_origin_is_accepted(client):
         headers={"Origin": "https://lockkliye.homepie.net"},
     )
     assert response.status_code == 200
+
+
+def register(client: TestClient, username: str = "newbie", password: str = PASSWORD, **extra):
+    return client.post("/api/auth/register", json={"username": username, "password": password, **extra}, headers=HEADERS)
+
+
+def test_registering_creates_a_user_and_logs_it_in(client, store):
+    response = register(client)
+    assert response.status_code == 200
+    assert response.json()["username"] == "newbie"
+    assert response.json()["user_id"] == store.get("newbie").id != store.get("burak").id
+    assert client.get("/api/auth/session").json()["username"] == "newbie"
+    assert login(client, "newbie").status_code == 200
+    assert store.legacy_owner != store.get("newbie").id
+
+
+def test_registering_applies_the_user_policy_and_refuses_taken_names(client):
+    assert register(client, password="short").status_code == 422
+    assert register(client, username="no spaces").status_code == 422
+    taken = register(client, username="Burak")
+    assert taken.status_code == 409
+    assert "password" not in taken.text.lower()
+
+
+def test_registering_can_be_closed_or_need_an_invite(settings, store):
+    closed = TestClient(create_app(replace(settings, registration_enabled=False)), base_url="https://homepie.net")
+    assert closed.get("/api/auth/config").json() == {"invite_required": False, "registration": False}
+    assert register(closed).status_code == 403
+
+    invite = TestClient(create_app(replace(settings, invite_code="open-sesame")), base_url="https://homepie.net")
+    assert invite.get("/api/auth/config").json() == {"invite_required": True, "registration": True}
+    assert register(invite).status_code == 403
+    assert register(invite, invite="wrong").status_code == 403
+    assert store.get("newbie") is None
+    assert register(invite, invite="open-sesame").status_code == 200
+
+
+def test_registering_stops_at_the_user_limit(settings, store):
+    limited = TestClient(create_app(replace(settings, max_users=2)), base_url="https://homepie.net")
+    assert register(limited, "first-new").status_code == 200
+    assert register(limited, "second-new").status_code == 403
+    assert store.get("second-new") is None
+
+
+def test_registering_is_throttled_per_client(client):
+    statuses = [register(client, f"user{index}").status_code for index in range(7)]
+    assert statuses[:5] == [200] * 5
+    assert statuses[5:] == [429, 429]
+
+
+def test_registering_needs_our_origin(client):
+    response = client.post("/api/auth/register", json={"username": "evil", "password": PASSWORD}, headers={"Origin": "https://evil.example"})
+    assert response.status_code == 403

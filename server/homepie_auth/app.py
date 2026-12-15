@@ -16,6 +16,8 @@
 HTTP API of the auth server. It listens on 127.0.0.1 only, nginx is the one talking to the internet.
 
     POST  /api/auth/login    {"username", "password", "remember"?} -> sets the session cookie, "remember" keeps it forever
+    GET   /api/auth/config   -> {"registration", "invite_required"}, tells the login screen whether to offer "create account"
+    POST  /api/auth/register {"username", "password", "invite"?, "remember"?} -> creates the user and logs it in
     POST  /api/auth/logout   -> revokes the session and clears the cookie
     GET   /api/auth/session  -> 200 {"username", "user_id", "keep_signed_in"} or 401, used by the client
     PATCH /api/auth/session  {"keep_signed_in"} -> switches "keep me signed in" of the current session
@@ -27,6 +29,7 @@ The session cookie is scoped to the whole domain (".homepie.net"), so one login 
 
 from __future__ import annotations
 
+import hmac
 import logging
 from urllib.parse import urlsplit
 
@@ -37,8 +40,8 @@ from pydantic import BaseModel, Field
 from . import assertion
 from .config import SESSION_COOKIE_NAME, Settings, get_settings
 from .crypto import DUMMY_HASH, Vault, verify_password
-from .security import FailedAttempts, LoginRateLimiter, SessionStore
-from .users import UserError, UserStore, normalize_username
+from .security import FailedAttempts, LoginRateLimiter, RegistrationLimiter, SessionStore
+from .users import UserError, UserLimitError, UserStore, normalize_username
 
 logger = logging.getLogger("homepie_auth")
 if not logger.handlers:
@@ -62,6 +65,10 @@ class LoginRequest(BaseModel):
     remember: bool = False
 
 
+class RegisterRequest(LoginRequest):
+    invite: str = Field(default="", max_length=128)
+
+
 class SessionPatch(BaseModel):
     keep_signed_in: bool
 
@@ -72,6 +79,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     users = UserStore(settings.users_file, Vault.load(settings.key_file))
     sessions = SessionStore(settings.sessions_file, settings.session_idle_seconds, settings.session_max_seconds)
     limiter = LoginRateLimiter()
+    registrations = RegistrationLimiter()
     failed_attempts = FailedAttempts(
         settings.failed_attempts_file, max_failed=settings.max_failed_attempts, block_seconds=settings.block_seconds
     )
@@ -175,6 +183,43 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         set_session_cookie(response, token, body.remember)
         response.headers.update(NO_STORE)
         logger.info("Login of %r from %s%s", user.username, client, " (kept signed in)" if body.remember else "")
+        return {"username": user.username, "user_id": user.id}
+
+    @app.get("/api/auth/config")
+    def public_config(response: Response):
+        response.headers.update(NO_STORE)
+        return {"invite_required": bool(settings.invite_code), "registration": settings.registration_enabled}
+
+    @app.post("/api/auth/register")
+    def register(body: RegisterRequest, request: Request, response: Response):
+        check_origin(request)
+        response.headers.update(NO_STORE)
+        if not settings.registration_enabled:
+            raise HTTPException(status_code=403, detail="Registration is closed", headers=NO_STORE)
+        client = client_address(request)
+        wait = registrations.take(client)
+        if wait:
+            raise HTTPException(status_code=429, detail="Too many attempts", headers={"Retry-After": str(wait), **NO_STORE})
+        if settings.invite_code and not hmac.compare_digest(body.invite.encode(), settings.invite_code.encode()):
+            logger.warning("Registration with a wrong invite code from %s", client)
+            raise HTTPException(status_code=403, detail="Invalid invite code", headers=NO_STORE)
+        try:
+            users.add(body.username, body.password, max_users=settings.max_users)
+        except UserLimitError:
+            logger.warning("Registration refused, the limit of %d users is reached (%s)", settings.max_users, client)
+            raise HTTPException(status_code=403, detail="No more accounts can be created", headers=NO_STORE)
+        except UserError as error:
+            # Messages of UserError are written for the operator and safe to show: the rules, or "already exists"
+            taken = "already exists" in str(error)
+            raise HTTPException(
+                status_code=409 if taken else 422,
+                detail="Username is already taken" if taken else str(error),
+                headers=NO_STORE,
+            )
+        user = users.get(body.username)
+        token = sessions.create(user.username, user.stamp, persistent=body.remember)
+        set_session_cookie(response, token, body.remember)
+        logger.info("New user %r (%s) registered from %s", user.username, user.id, client)
         return {"username": user.username, "user_id": user.id}
 
     @app.post("/api/auth/logout")

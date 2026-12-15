@@ -19,7 +19,7 @@
 import React, { useEffect, useState } from 'react';
 
 // API
-import { AuthError } from '@/api/auth.ts';
+import { AuthError, RegistrationOptions } from '@/api/auth.ts';
 import { useAuth } from '@/api/AuthContext.tsx';
 
 // Components
@@ -38,18 +38,30 @@ import './_style/SimpleLogin.scss';
 
 const PASSWORD_ID = 'simple-login-password';
 
+interface SimpleLoginProps {
+    /** Called when the user switches between logging in and creating an account */
+    onRegistering: (registering: boolean) => void;
+    /** Whether the form creates an account instead of logging in */
+    registering: boolean;
+    /** What the server allows, the button to create an account is only there if registration is open */
+    registration: RegistrationOptions;
+}
+
 /**
  * The plain login: username, password and a button, in a real form with the attributes that make the password manager of
  * the browser save and fill the login. An alternative to the lockscreen (setting of the hub, per device).
  */
-const SimpleLogin: React.FC = (): React.JSX.Element => {
-    const { login } = useAuth(); // Logging in flips the platform to the authenticated routes
+const SimpleLogin: React.FC<SimpleLoginProps> = ({ onRegistering, registering, registration }): React.JSX.Element => {
+    const { login, register } = useAuth(); // Logging in flips the platform to the authenticated routes
     const { rememberUsername, savedUsername } = useHubSettings();
 
     const [attemptsLeft, setAttemptsLeft] = useState<number | null>(null);
     const [blockedSeconds, startBlock] = useCountdown();
     const [failed, setFailed] = useState<string | null>(null);
+    const [invite, setInvite] = useState<string>('');
     const [password, setPassword] = useState<string>('');
+    const [repeated, setRepeated] = useState<string>('');
+    const [reason, setReason] = useState<string | null>(null);
     const [submitting, setSubmitting] = useState<boolean>(false);
     const [username, setUsername] = useState<string>(savedUsername);
 
@@ -59,9 +71,21 @@ const SimpleLogin: React.FC = (): React.JSX.Element => {
         }
     }, [blockedSeconds]);
 
+    const mismatch = registering && repeated !== '' && repeated !== password;
+    const incomplete =
+        !username || !password || (registering && (repeated !== password || (registration.invite_required && !invite)));
+
+    const switchMode = () => {
+        setFailed(null);
+        setPassword('');
+        setRepeated('');
+        setReason(null);
+        onRegistering(!registering);
+    };
+
     const submit = async (event: React.FormEvent) => {
         event.preventDefault();
-        if (submitting || blockedSeconds > 0 || !username || !password) {
+        if (submitting || blockedSeconds > 0 || incomplete) {
             return;
         }
         setSubmitting(true);
@@ -70,15 +94,19 @@ const SimpleLogin: React.FC = (): React.JSX.Element => {
             if (rememberUsername) {
                 updateSettings({ savedUsername: username });
             }
-            await login(username, password);
+            await (registering ? register(username, password, invite) : login(username, password));
         } catch (error) {
             setPassword('');
+            setRepeated('');
+            setReason(error instanceof AuthError ? error.reason : null);
             if (error instanceof AuthError && error.blockedFor !== null) {
                 setFailed('blocked');
                 startBlock(error.blockedFor);
             } else if (error instanceof AuthError && error.failure === 'invalid') {
                 setAttemptsLeft(error.attemptsLeft);
                 setFailed('invalid');
+            } else if (error instanceof AuthError && ['closed', 'invite', 'rejected', 'taken'].includes(error.failure)) {
+                setFailed(error.failure);
             } else {
                 setFailed(error instanceof AuthError && error.failure === 'rate-limited' ? 'rate-limited' : 'unreachable');
             }
@@ -93,11 +121,19 @@ const SimpleLogin: React.FC = (): React.JSX.Element => {
             ? `Too many attempts. Try again in ${formatCountdown(blockedSeconds)}.`
             : failed === 'invalid'
               ? `Wrong username or password${attemptsLeft !== null ? ` (${attemptsLeft} ${attemptsLeft === 1 ? 'attempt' : 'attempts'} left)` : ''}.`
-              : failed === 'rate-limited'
-                ? 'Too many requests, wait a moment.'
-                : failed === 'unreachable'
-                  ? 'The server cannot be reached.'
-                  : null;
+              : failed === 'taken'
+                ? 'This username is already taken.'
+                : failed === 'rejected'
+                  ? (reason ?? 'These credentials are not allowed.')
+                  : failed === 'invite'
+                    ? 'The invite code is wrong.'
+                    : failed === 'closed'
+                      ? 'No accounts can be created right now.'
+                      : failed === 'rate-limited'
+                        ? 'Too many requests, wait a moment.'
+                        : failed === 'unreachable'
+                          ? 'The server cannot be reached.'
+                          : null;
 
     return (
         <div id='simple-login'>
@@ -118,7 +154,7 @@ const SimpleLogin: React.FC = (): React.JSX.Element => {
                     value={username}
                 />
                 <TeaInput
-                    autoComplete='current-password'
+                    autoComplete={registering ? 'new-password' : 'current-password'}
                     autoFocus={!!savedUsername}
                     id={PASSWORD_ID}
                     label='Password'
@@ -127,24 +163,58 @@ const SimpleLogin: React.FC = (): React.JSX.Element => {
                     type='password'
                     value={password}
                 />
+                {registering && (
+                    <TeaInput
+                        autoComplete='new-password'
+                        label='Repeat password'
+                        name='password-repeat'
+                        onChange={(event) => setRepeated(event.target.value)}
+                        type='password'
+                        value={repeated}
+                    />
+                )}
+                {registering && registration.invite_required && (
+                    <TeaInput
+                        autoCapitalize='off'
+                        autoComplete='off'
+                        label='Invite code'
+                        name='invite'
+                        onChange={(event) => setInvite(event.target.value)}
+                        spellCheck={false}
+                        type='text'
+                        value={invite}
+                    />
+                )}
+                {mismatch && (
+                    <p className='simple-login-message' role='alert'>
+                        The passwords do not match.
+                    </p>
+                )}
                 {message && (
-                    <p id='simple-login-message' role='alert'>
+                    <p className='simple-login-message' role='alert'>
                         {message}
                     </p>
                 )}
                 <TeaButton
-                    disabled={blockedSeconds > 0 || !username || !password}
+                    disabled={blockedSeconds > 0 || incomplete}
                     fullWidth
                     loading={submitting}
                     size='large'
                     theme='filled'
                     type='submit'
                 >
-                    Log in
+                    {registering ? 'Create account' : 'Log in'}
                 </TeaButton>
-                <TeaButton fullWidth onClick={() => updateSettings({ simpleLogin: false })} size='small' type='button' variant='borderless'>
-                    Use the lockscreen
-                </TeaButton>
+                {(registering || registration.registration) && (
+                    <TeaButton fullWidth onClick={switchMode} size='small' type='button' variant='borderless'>
+                        {registering ? 'Back to login' : 'Register a new user'}
+                    </TeaButton>
+                )}
+                {!registering && (
+                    <TeaButton fullWidth onClick={() => updateSettings({ simpleLogin: false })} size='small' type='button' variant='borderless'>
+                        Use the lockscreen
+                    </TeaButton>
+                )}
             </form>
         </div>
     );
