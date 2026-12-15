@@ -165,6 +165,32 @@ Every user has a stable id (in `users.json`; the oldest user is the *legacy owne
     `scripts/users-db/start|stop|is-running` (port `HOMEPIE_HSDB_PORT`, localhost only, no nginx route). Credentials stay
     in `users.json`, so logging in never depends on that database.
 
+### Admin dashboard (database administration)
+
+Administrators get a **Database** tile on the hub (route `/admin/db`) to view, search, edit and delete the entries of
+every HSDB database, one tab per database (`lockkliye`, `tickfit`, `knitpick`, `homepie`), with model, owner filter and
+text search. Who is an administrator: `HOMEPIE_AUTH_ADMINS` in `.env` (comma separated usernames, default `burak`).
+Nobody can register such a name.
+
+How it is built, and why it is safe:
+
+-   The databases keep their data in memory, so the dashboard has to ask the running servers. Each HSDB server has an
+    admin plane `/hsdb-admin/*` (teatype, only when it has a tenancy). nginx never routes to it, and a database
+    only answers a separate `admin1` assertion that is signed with the same key but is a different message than the
+    `v1` assertion of a user, valid 30 seconds.
+-   Only the auth server signs it, only for administrators, and only server to server on localhost. It finds the
+    running databases through `<HOMEPIE_ADMIN_HSDB_PATH>/*/runtime/server.json` (loopback addresses only). The browser
+    talks to `/api/admin/db/*` of the auth server, which checks the session username against the admin list on every
+    request (and the `Origin` for changes). Edits keep an entry with its owner, an owner cannot be changed from here.
+-   The values are checked against the model before they are stored (also for the apps' own API now): a wrong type is
+    answered with `400` instead of being saved and making the entry unloadable at the next start.
+-   The `homepie` database (the user list) is **read-only** here. It is mirrored from `users.json` every few seconds, so
+    an edit would silently be undone. Manage users with `manage-users`.
+
+An HSDB server needs a restart once to get the admin plane (`scripts/start server --detached` in its repository,
+`scripts/users-db/start --detached` here); until then its tab says *offline*. `deploy nginx` applies the
+`/api/admin/` location (26 MB bodies, large notes), `deploy auth` the server, `deploy client` the dashboard.
+
 ### Hardening (nginx)
 
 Security headers (HSTS, CSP subset, COOP/CORP, Permissions-Policy), request and connection limits, body limits (1 MB on
@@ -251,6 +277,8 @@ differs from the public IP (CGNAT), port forwarding cannot work, use a Cloudflar
 | Asked to log in again on every subdomain  | Auth server was started with `--dev`, or `HOMEPIE_AUTH_COOKIE_DOMAIN` is not `.homepie.net` |
 | `429` on login / "try again in 10:00"     | 3 wrong passwords block the user for 10 minutes, 5 failures per client lock login for 15 |
 | "No accounts can be created" / no register button | `HOMEPIE_AUTH_REGISTRATION=false` or `HOMEPIE_AUTH_MAX_USERS` reached (`manage-users list`) |
+| Database tab says *offline*               | Its HSDB server is stopped, or was not restarted since the admin plane exists (restart it) |
+| `403` on `/api/admin/db`                  | The user is not in `HOMEPIE_AUTH_ADMINS`                                           |
 | `401` from `/hsdb/...` on an app          | No valid assertion: not logged in, or opened by IP instead of `<app>.homepie.net`   |
 | `502` on `<app>.homepie.net`              | The app is not running on the port from `00-homepie-apps.conf`                     |
 | Hub shown instead of the app              | App missing in `00-homepie-apps.conf` (or nginx not reloaded)                      |

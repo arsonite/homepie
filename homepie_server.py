@@ -17,6 +17,7 @@ import threading
 from pathlib import Path
 
 # Third-party imports
+from teatype.db.hsdb.tenancy import signed_header_admin
 from teatype.io import env, path
 from teatype.logging import log
 from teatype.modulo.hsdb import hsdb
@@ -81,7 +82,9 @@ def sync_loop(db) -> None:
 
 if __name__ == '__main__':
     # Only reachable from this machine and not behind nginx: the apps never talk to it, they get the user id from the auth server
-    db = hsdb.init(DB_NAME, models=MODELS, port=PORT, root_path=env.get('HOMEPIE_HSDB_PATH'))
+    # The admin dashboard of the hub may look at the users but not change them: the next sync would undo it
+    admin = signed_header_admin(env.get('HOMEPIE_ASSERTION_KEY_FILE', '/var/lib/homepie/secrets/assertion.key'), read_only=True)
+    db = hsdb.init(DB_NAME, models=MODELS, port=PORT, root_path=env.get('HOMEPIE_HSDB_PATH'), admin=admin)
     if not db.server:
         raise SystemExit(f'"{DB_NAME}" is already hosted by another process')
     log(f'Users: {db.server.counts()}')

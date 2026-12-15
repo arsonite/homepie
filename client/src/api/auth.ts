@@ -44,6 +44,8 @@ class AuthError extends Error {
 }
 
 interface Session {
+    /** Whether the user may use the admin dashboard (the server decides, this only hides the way there) */
+    admin: boolean;
     keepSignedIn: boolean;
     userId: string | null;
     username: string;
@@ -60,8 +62,8 @@ const getSession = async (): Promise<Session | null> => {
         if (!response.ok) {
             return null;
         }
-        const data = (await response.json()) as { keep_signed_in?: boolean; user_id?: string; username?: string };
-        return data.username ? { keepSignedIn: data.keep_signed_in === true, userId: data.user_id ?? null, username: data.username } : null;
+        const data = (await response.json()) as { admin?: boolean; keep_signed_in?: boolean; user_id?: string; username?: string };
+        return data.username ? { admin: data.admin === true, keepSignedIn: data.keep_signed_in === true, userId: data.user_id ?? null, username: data.username } : null;
     } catch {
         return null;
     }
@@ -104,7 +106,7 @@ const login = async (username: string, password: string, remember = false): Prom
         throw new AuthError('unreachable');
     }
     const data = (await response.json()) as { user_id?: string; username?: string };
-    return { keepSignedIn: remember, userId: data.user_id ?? null, username: data.username ?? username };
+    return { admin: false, keepSignedIn: remember, userId: data.user_id ?? null, username: data.username ?? username };
 };
 
 interface RegistrationOptions {
@@ -164,7 +166,7 @@ const register = async (username: string, password: string, invite: string, reme
         throw new AuthError('unreachable');
     }
     const data = (await response.json()) as { user_id?: string; username?: string };
-    return { keepSignedIn: remember, userId: data.user_id ?? null, username: data.username ?? username };
+    return { admin: false, keepSignedIn: remember, userId: data.user_id ?? null, username: data.username ?? username };
 };
 
 /**

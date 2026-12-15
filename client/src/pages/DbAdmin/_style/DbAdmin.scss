@@ -1,0 +1,172 @@
+/**
+ * @license
+ * Copyright (C) 2024-2026 Burak Günaydin
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ */
+
+#db-admin {
+    position: absolute;
+    inset: 0;
+    overflow: auto;
+    padding: 1.5rem clamp(1rem, 4vw, 3rem) 3rem;
+
+    color: $global_white;
+    background: $global_black;
+
+    #db-admin-header {
+        display: flex;
+        gap: 1rem;
+        align-items: center;
+        margin-bottom: 1.25rem;
+
+        h1 {
+            font-size: $global_font_huge;
+            font-weight: 600;
+        }
+
+        #db-admin-back {
+            color: rgba(255, 255, 255, 0.7);
+
+            &:hover {
+                color: $global_white_pure;
+            }
+        }
+    }
+
+    .db-admin-badge {
+        padding: 0.15rem 0.6rem;
+        font-size: $global_font_small;
+        color: $global_black;
+        background: $global_brick;
+        border-radius: 1rem;
+    }
+
+    .db-admin-error {
+        margin-bottom: 1rem;
+        padding: 0.6rem 0.9rem;
+        color: $global_red;
+        background: rgba(255, 85, 102, 0.12);
+        border: 1px solid rgba(255, 85, 102, 0.4);
+        border-radius: 0.5rem;
+    }
+
+    .db-admin-note {
+        margin-bottom: 1rem;
+        color: rgba(255, 255, 255, 0.65);
+    }
+
+    #db-admin-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        margin-bottom: 1.25rem;
+
+        .db-admin-tab {
+            display: flex;
+            gap: 0.5rem;
+            align-items: baseline;
+            padding: 0.5rem 1rem;
+            cursor: pointer;
+            color: rgba(255, 255, 255, 0.7);
+            background: transparent;
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            border-radius: 0.5rem;
+            transition: $global_transition_fast;
+
+            &:hover,
+            &.active {
+                color: $global_white_pure;
+                border-color: $global_homepie_accent;
+            }
+
+            &.active {
+                background: rgba(47, 224, 142, 0.14);
+            }
+
+            &.offline {
+                opacity: 0.55;
+            }
+
+            small {
+                font-size: $global_font_small;
+            }
+        }
+    }
+
+    #db-admin-filters {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+        gap: 1rem;
+        margin-bottom: 1.25rem;
+    }
+
+    .tea-table__pagination {
+        background: transparent;
+    }
+
+    .db-admin-table {
+        td {
+            max-width: 22rem;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .db-admin-actions {
+            width: 1%;
+            text-align: right;
+        }
+    }
+}
+
+.db-admin-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+
+    .db-admin-error {
+        padding: 0.6rem 0.9rem;
+        color: $global_red;
+        background: rgba(255, 85, 102, 0.12);
+        border: 1px solid rgba(255, 85, 102, 0.4);
+        border-radius: 0.5rem;
+    }
+
+    .db-admin-note {
+        color: rgba(255, 255, 255, 0.65);
+    }
+
+    .db-admin-fixed {
+        display: grid;
+        grid-template-columns: max-content 1fr;
+        gap: 0.25rem 1rem;
+        font-size: $global_font_small;
+        opacity: 0.75;
+
+        dt {
+            font-weight: 600;
+        }
+
+        dd {
+            overflow-wrap: anywhere;
+        }
+    }
+
+    textarea {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+}
+
+.db-admin-confirm {
+    margin-right: auto;
+    color: $global_red;
+}

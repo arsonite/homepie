@@ -15,7 +15,9 @@
 """Run with: HOMEPIE_VENV/bin/python -m pytest server/tests (needs pytest and httpx)."""
 
 import json
+import threading
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 from fastapi.testclient import TestClient
@@ -432,3 +434,120 @@ def test_registering_is_throttled_per_client(client):
 def test_registering_needs_our_origin(client):
     response = client.post("/api/auth/register", json={"username": "evil", "password": PASSWORD}, headers={"Origin": "https://evil.example"})
     assert response.status_code == 403
+
+
+def test_admin_assertion_format_matches_the_data_servers():
+    from homepie_auth import assertion
+
+    token = assertion.sign_admin(b"contract-key", "user123", now=1000)
+    assert token == "admin1.user123.1030.ea3173eea7d046d827c7e0a7c320f0d01076973b3f2e74a36c8426279b96defe"
+    assert assertion.verify(b"contract-key", token, now=1029, version=assertion.ADMIN_VERSION) == "user123"
+    assert assertion.verify(b"contract-key", token, now=1029) is None
+
+
+@pytest.fixture
+def database(tmp_path):
+    """A stand-in for an HSDB server that records what it was asked, published like a real one."""
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def _answer(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            requests.append((self.command, self.path, self.headers.get("X-Homepie-Admin-Assertion"), self.rfile.read(length)))
+            body = json.dumps({"models": {"Note": {"count": 1, "schema": {}}}, "read_only": False, "rows": [], "total": 0}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_DELETE = do_GET = do_PATCH = _answer
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    runtime = tmp_path / "hsdb" / "lockkliye" / "runtime"
+    runtime.mkdir(parents=True)
+    (runtime / "server.json").write_text(json.dumps({"host": "127.0.0.1", "port": server.server_address[1]}))
+    yield requests
+    server.shutdown()
+
+
+@pytest.fixture
+def admin_client(settings, store, database, tmp_path) -> TestClient:
+    store.add("someone", PASSWORD)
+    client = TestClient(create_app(replace(settings, admins=frozenset({"burak"}), hsdb_path=tmp_path / "hsdb")), base_url="https://homepie.net")
+    return client
+
+
+def test_only_administrators_reach_the_database_administration(admin_client, database):
+    assert admin_client.get("/api/admin/db").status_code == 401
+    assert login(admin_client, "someone").status_code == 200
+    assert admin_client.get("/api/auth/session").json()["admin"] is False
+    for method, path in (("get", "/api/admin/db"), ("get", "/api/admin/db/lockkliye/Note"), ("patch", "/api/admin/db/lockkliye/Note/x"), ("delete", "/api/admin/db/lockkliye/Note/x")):
+        assert getattr(admin_client, method)(path, headers=HEADERS, **({"json": {}} if method == "patch" else {})).status_code == 403, path
+    assert database == [] # Nothing of it ever reached the database
+
+
+def test_an_administrator_manages_entries_through_the_server(admin_client, database, settings):
+    from homepie_auth import assertion
+
+    assert login(admin_client, "burak").status_code == 200
+    assert admin_client.get("/api/auth/session").json()["admin"] is True
+    overview = admin_client.get("/api/admin/db").json()
+    assert [entry["name"] for entry in overview["databases"]] == ["lockkliye"] and overview["databases"][0]["online"] is True
+    assert sorted(overview["users"].values()) == ["burak", "someone"]
+
+    assert admin_client.get("/api/admin/db/lockkliye/Note?limit=10&q=hello").status_code == 200
+    assert admin_client.patch("/api/admin/db/lockkliye/Note/abc-1", json={"title": "x"}, headers=HEADERS).status_code == 200
+    assert admin_client.delete("/api/admin/db/lockkliye/Note/abc-1", headers=HEADERS).status_code == 200
+    commands = [(command, path) for command, path, _, _ in database]
+    assert commands == [
+        ("GET", "/hsdb-admin"),
+        ("GET", "/hsdb-admin/Note?limit=10&offset=0&owner=&q=hello"),
+        ("PATCH", "/hsdb-admin/Note/abc-1"),
+        ("DELETE", "/hsdb-admin/Note/abc-1"),
+    ]
+    assert json.loads(database[2][3]) == {"title": "x"}
+    key = assertion.load_key(settings.assertion_key_file)
+    for _, _, token, _ in database:
+        assert assertion.verify(key, token, version=assertion.ADMIN_VERSION) == admin_client.get("/api/auth/session").json()["user_id"]
+        assert assertion.verify(key, token) is None
+
+
+def test_the_administration_only_talks_to_known_databases_and_checks_its_input(admin_client, database):
+    login(admin_client, "burak")
+    assert admin_client.get("/api/admin/db/unknown/Note").status_code == 404
+    assert admin_client.get("/api/admin/db/..etc/Note").status_code == 404
+    assert admin_client.get("/api/admin/db/lockkliye/No.te").status_code == 404
+    assert admin_client.get("/api/admin/db/lockkliye/Note?limit=1000").status_code == 400
+    assert admin_client.get("/api/admin/db/lockkliye/Note?owner=a%26b").status_code == 400
+    assert admin_client.patch("/api/admin/db/lockkliye/Note/a.b", json={}, headers=HEADERS).status_code == 404
+    assert database == []
+
+
+def test_changes_to_the_administration_need_our_origin(admin_client, database):
+    login(admin_client, "burak")
+    evil = {"Origin": "https://evil.example"}
+    assert admin_client.patch("/api/admin/db/lockkliye/Note/abc", json={}, headers=evil).status_code == 403
+    assert admin_client.delete("/api/admin/db/lockkliye/Note/abc", headers=evil).status_code == 403
+    assert database == []
+
+
+def test_a_database_that_is_not_running_is_reported(admin_client, tmp_path):
+    login(admin_client, "burak")
+    (tmp_path / "hsdb" / "lockkliye" / "runtime" / "server.json").write_text(json.dumps({"host": "127.0.0.1", "port": 9}))
+    assert admin_client.get("/api/admin/db").json()["databases"][0]["online"] is False
+    assert admin_client.get("/api/admin/db/lockkliye/Note").status_code == 502
+
+
+def test_a_published_address_must_be_this_machine(admin_client, tmp_path):
+    login(admin_client, "burak")
+    (tmp_path / "hsdb" / "lockkliye" / "runtime" / "server.json").write_text(json.dumps({"host": "169.254.169.254", "port": 80}))
+    assert admin_client.get("/api/admin/db").json()["databases"] == []
+
+
+def test_nobody_registers_the_name_of_an_administrator(settings, store):
+    client = TestClient(create_app(replace(settings, admins=frozenset({"root"}))), base_url="https://homepie.net")
+    assert register(client, username="Root").status_code == 409

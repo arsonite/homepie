@@ -20,6 +20,10 @@ from pathlib import Path
 
 VERSION = "v1"
 TTL_SECONDS = 60
+# The administration routes of the HSDB servers only take this version. The signature covers the version, so an assertion
+# of an ordinary user can not be turned into one, and it is signed for administrators only and never leaves the server.
+ADMIN_VERSION = "admin1"
+ADMIN_TTL_SECONDS = 30
 
 
 def load_key(path: Path) -> bytes:
@@ -36,16 +40,20 @@ def load_key(path: Path) -> bytes:
     return path.read_text(encoding="ascii").strip().encode("ascii")
 
 
-def sign(key: bytes, user_id: str, now: float | None = None) -> str:
-    expires = int((time.time() if now is None else now) + TTL_SECONDS)
-    payload = f"{VERSION}.{user_id}.{expires}"
+def sign(key: bytes, user_id: str, now: float | None = None, version: str = VERSION, ttl: int = TTL_SECONDS) -> str:
+    expires = int((time.time() if now is None else now) + ttl)
+    payload = f"{version}.{user_id}.{expires}"
     return f"{payload}.{hmac.new(key, payload.encode(), hashlib.sha256).hexdigest()}"
 
 
-def verify(key: bytes, token: str, now: float | None = None) -> str | None:
+def sign_admin(key: bytes, user_id: str, now: float | None = None) -> str:
+    return sign(key, user_id, now, version=ADMIN_VERSION, ttl=ADMIN_TTL_SECONDS)
+
+
+def verify(key: bytes, token: str, now: float | None = None, version: str = VERSION) -> str | None:
     """The user id of a valid, unexpired assertion, otherwise None."""
     parts = token.split(".")
-    if len(parts) != 4 or parts[0] != VERSION:
+    if len(parts) != 4 or parts[0] != version:
         return None
     version, user_id, expires, mac = parts
     expected = hmac.new(key, f"{version}.{user_id}.{expires}".encode(), hashlib.sha256).hexdigest()

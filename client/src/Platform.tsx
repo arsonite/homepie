@@ -24,6 +24,7 @@ import { EXTERNAL_APPS, getExternalAppUrl } from '@/apps/registry.ts';
 import { useAuth } from '@/api/AuthContext.tsx';
 
 // Pages
+import DbAdmin from '@/pages/DbAdmin/DbAdmin.tsx';
 import Hub from '@/pages/Hub/Hub.tsx';
 import LoginPage from '@/pages/LoginPage/LoginPage.tsx';
 import NoMatch from '@/pages/NoMatch/NoMatch.tsx';
@@ -50,7 +51,7 @@ const PostLoginRedirect: React.FC = (): React.JSX.Element => {
 };
 
 const Platform: React.FC = (): React.JSX.Element => {
-    const { status } = useAuth();
+    const { admin, status } = useAuth();
 
     const login: boolean = status === 'authenticated';
 
@@ -78,6 +79,8 @@ const Platform: React.FC = (): React.JSX.Element => {
                             <Route path='/login' element={<PostLoginRedirect />} />
 
                             <Route key='hub' path='/hub' element={<Hub />} />
+
+                            {admin ? <Route path='/admin/db' element={<DbAdmin />} /> : null}
 
                             {/* Catching all manually typed non-matches and automatic miss-matches */}
                             <Route path='*' element={<NoMatch />} />

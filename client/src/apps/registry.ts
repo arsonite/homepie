@@ -29,6 +29,8 @@ interface ExternalApp {
     readonly gradient: readonly [string, string];
     /** Subdomain of the app, the same as in 00-homepie-apps.conf. */
     readonly name: string;
+    /** A page of the hub itself instead of an app on its own subdomain. */
+    readonly route?: string;
 }
 
 const EXTERNAL_APPS: readonly ExternalApp[] = [
@@ -58,9 +60,19 @@ const EXTERNAL_APPS: readonly ExternalApp[] = [
     },
 ];
 
+/** The admin dashboard, only offered to administrators (the server enforces that). Not an app, so it is not part of EXTERNAL_APPS. */
+const DB_ADMIN_TILE: ExternalApp = {
+    description: 'View, edit and delete the entries of the databases',
+    displayName: 'Database',
+    color: '#4fa3ff',
+    gradient: ['#7dbaff', '#4fa3ff'],
+    name: 'db',
+    route: '/admin/db',
+};
+
 const BASE_DOMAIN = 'homepie.net';
 
 const getExternalAppUrl = (app: ExternalApp): string => `https://${app.name}.${BASE_DOMAIN}/`;
 
-export { EXTERNAL_APPS, getExternalAppUrl };
+export { DB_ADMIN_TILE, EXTERNAL_APPS, getExternalAppUrl };
 export type { ExternalApp };

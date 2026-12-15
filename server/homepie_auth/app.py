@@ -19,10 +19,11 @@ HTTP API of the auth server. It listens on 127.0.0.1 only, nginx is the one talk
     GET   /api/auth/config   -> {"registration", "invite_required"}, tells the login screen whether to offer "create account"
     POST  /api/auth/register {"username", "password", "invite"?, "remember"?} -> creates the user and logs it in
     POST  /api/auth/logout   -> revokes the session and clears the cookie
-    GET   /api/auth/session  -> 200 {"username", "user_id", "keep_signed_in"} or 401, used by the client
+    GET   /api/auth/session  -> 200 {"username", "user_id", "keep_signed_in", "admin"} or 401, used by the client
     PATCH /api/auth/session  {"keep_signed_in"} -> switches "keep me signed in" of the current session
     GET   /api/auth/verify   -> 204 + X-Auth-User, X-Auth-User-Id, X-Auth-Assertion or 401, used by nginx `auth_request`
     GET  /api/auth/health    -> 200
+    /api/admin/db/...        -> database administration for the administrators, see admin.py
 
 The session cookie is scoped to the whole domain (".homepie.net"), so one login covers all subdomains.
 """
@@ -39,6 +40,7 @@ from pydantic import BaseModel, Field
 
 from . import assertion
 from .config import SESSION_COOKIE_NAME, Settings, get_settings
+from .admin import register_admin_routes
 from .crypto import DUMMY_HASH, Vault, verify_password
 from .security import FailedAttempts, LoginRateLimiter, RegistrationLimiter, SessionStore
 from .users import UserError, UserLimitError, UserStore, normalize_username
@@ -203,6 +205,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if settings.invite_code and not hmac.compare_digest(body.invite.encode(), settings.invite_code.encode()):
             logger.warning("Registration with a wrong invite code from %s", client)
             raise HTTPException(status_code=403, detail="Invalid invite code", headers=NO_STORE)
+        if normalize_username(body.username) in settings.admins:
+            # Nobody may become an administrator by registering the name, should the real one ever be deleted
+            raise HTTPException(status_code=409, detail="Username is already taken", headers=NO_STORE)
         try:
             users.add(body.username, body.password, max_users=settings.max_users)
         except UserLimitError:
@@ -240,7 +245,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=401, detail="Not authenticated", headers=NO_STORE)
         if current.persistent:
             set_session_cookie(response, request.cookies[SESSION_COOKIE_NAME], True)
-        return {"username": current.username, "user_id": users.get(current.username).id, "keep_signed_in": current.persistent}
+        return {
+            "username": current.username,
+            "user_id": users.get(current.username).id,
+            "keep_signed_in": current.persistent,
+            "admin": current.username in settings.admins,
+        }
 
     @app.patch("/api/auth/session")
     def patch_session(body: SessionPatch, request: Request, response: Response):
@@ -276,5 +286,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/auth/health")
     def health():
         return {"status": "ok"}
+
+    def session_username(request: Request) -> str | None:
+        current = current_session(request)
+        return current.username if current else None
+
+    register_admin_routes(
+        app,
+        assertion_key=assertion_key,
+        check_origin=check_origin,
+        logger=logger,
+        settings=settings,
+        username_of=session_username,
+        users_by_id=lambda: {user_id: name for name, user_id, _ in users.list()},
+    )
 
     return app

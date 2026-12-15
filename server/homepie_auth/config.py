@@ -95,6 +95,9 @@ class Settings:
     data_path: Path
     # Development: cookies work on plain http://localhost / http://<lan ip> (no Secure flag, no domain)
     dev: bool = False
+    # Usernames that may use the admin dashboard of the hub (the database administration), and where the HSDB databases are
+    admins: frozenset[str] = frozenset()
+    hsdb_path: Path = Path("/var/lib/hsdb")
     # Creating an account from the login screen: on/off, a code the visitor must know (empty: none), and a cap on all users
     invite_code: str = ""
     max_users: int = 25
@@ -115,6 +118,7 @@ def get_settings() -> Settings:
     dev = _as_bool(env.get("HOMEPIE_AUTH_DEV"), False)
 
     return Settings(
+        admins=frozenset(name.strip().lower() for name in env.get("HOMEPIE_AUTH_ADMINS", "burak").split(",") if name.strip()),
         assertion_key_file=secrets_path / "assertion.key",
         block_seconds=max(1, int(float(env.get("HOMEPIE_AUTH_BLOCK_MINUTES", "10")) * 60)),
         cookie_domain=None if dev else env.get("HOMEPIE_AUTH_COOKIE_DOMAIN") or None,
@@ -123,6 +127,7 @@ def get_settings() -> Settings:
         dev=dev,
         domain=env.get("HOMEPIE_DOMAIN", "homepie.net"),
         host=env.get("HOMEPIE_AUTH_HOST", "127.0.0.1"),
+        hsdb_path=Path(env.get("HOMEPIE_ADMIN_HSDB_PATH", "/var/lib/hsdb")),
         invite_code=env.get("HOMEPIE_AUTH_INVITE_CODE", "").strip(),
         max_users=max(1, int(env.get("HOMEPIE_AUTH_MAX_USERS", "25"))),
         registration_enabled=_as_bool(env.get("HOMEPIE_AUTH_REGISTRATION"), True),

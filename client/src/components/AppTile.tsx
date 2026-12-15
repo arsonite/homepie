@@ -17,6 +17,7 @@
 
 // React imports
 import React, { useRef } from 'react';
+import { Link } from 'react-router-dom';
 
 // Apps
 import { ExternalApp, getExternalAppUrl } from '@/apps/registry.ts';
@@ -37,7 +38,7 @@ interface AppTileProps {
 }
 
 /**
- * Clickable tile that navigates to an app under /<name>/.
+ * Clickable tile that navigates to an app on its own subdomain, or to a page of the hub.
  */
 const AppTile: React.FC<AppTileProps> = ({ app, onHover }: AppTileProps): React.JSX.Element => {
     const iconRef = useRef<HTMLSpanElement>(null);
@@ -54,20 +55,26 @@ const AppTile: React.FC<AppTileProps> = ({ app, onHover }: AppTileProps): React.
         });
     };
 
-    return (
-        <a
-            className='app-tile'
-            href={getExternalAppUrl(app)}
-            onBlur={() => onHover?.(null)}
-            onFocus={hover}
-            onMouseEnter={hover}
-            onMouseLeave={() => onHover?.(null)}
-            style={style}
-            title={app.description}
-        >
+    const props = {
+        className: 'app-tile',
+        onBlur: () => onHover?.(null),
+        onFocus: hover,
+        onMouseEnter: hover,
+        onMouseLeave: () => onHover?.(null),
+        style,
+        title: app.description,
+    };
+    const content = (
+        <>
             <span className='app-tile-icon' ref={iconRef}><span className='app-tile-glyph' /></span>
             <span className='app-tile-name'>{app.displayName}</span>
-        </a>
+        </>
+    );
+
+    return app.route ? (
+        <Link {...props} to={app.route}>{content}</Link>
+    ) : (
+        <a {...props} href={getExternalAppUrl(app)}>{content}</a>
     );
 };
 

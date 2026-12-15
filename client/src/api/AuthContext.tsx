@@ -27,6 +27,8 @@ import { getSettings, updateSettings } from '@/settings/hubSettings.ts';
 type AuthStatus = 'loading' | 'authenticated' | 'anonymous';
 
 interface AuthContextValue {
+    /** Whether the user may use the admin dashboard */
+    admin: boolean;
     /** Whether the session of this login lasts until logout (what the server holds, not only what was asked for) */
     keepSignedIn: boolean;
     /** Logs in, as a session that stays if "keep me signed in" is on for this device */
@@ -49,6 +51,7 @@ const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }): Re
     const [status, setStatus] = useState<AuthStatus>('loading');
     const [username, setUsername] = useState<string | null>(null);
     const [keepSignedIn, setKept] = useState<boolean>(false);
+    const [admin, setAdmin] = useState<boolean>(false);
 
     useEffect(() => {
         let cancelled = false;
@@ -58,6 +61,7 @@ const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }): Re
             }
             setUsername(session?.username ?? null);
             setKept(session?.keepSignedIn ?? false);
+            setAdmin(session?.admin ?? false);
             setStatus(session ? 'authenticated' : 'anonymous');
         });
         return () => {
@@ -69,6 +73,7 @@ const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }): Re
         const session = await AuthAPI.login(name, password, getSettings().keepSignedIn);
         setUsername(session.username);
         setKept(session.keepSignedIn);
+        setAdmin((await AuthAPI.getSession())?.admin ?? false); // Only the session check says whether this is an administrator
         setStatus('authenticated');
     }, []);
 
@@ -76,6 +81,7 @@ const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }): Re
         const session = await AuthAPI.register(name, password, invite, getSettings().keepSignedIn);
         setUsername(session.username);
         setKept(session.keepSignedIn);
+        setAdmin((await AuthAPI.getSession())?.admin ?? false); // Only the session check says whether this is an administrator
         setStatus('authenticated');
     }, []);
 
@@ -91,12 +97,13 @@ const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }): Re
         await AuthAPI.logout();
         setUsername(null);
         setKept(false);
+        setAdmin(false);
         setStatus('anonymous');
     }, []);
 
     const value = useMemo(
-        () => ({ keepSignedIn, login, logout, register, setKeepSignedIn, status, username }),
-        [keepSignedIn, login, logout, register, setKeepSignedIn, status, username]
+        () => ({ admin, keepSignedIn, login, logout, register, setKeepSignedIn, status, username }),
+        [admin, keepSignedIn, login, logout, register, setKeepSignedIn, status, username]
     );
 
     return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

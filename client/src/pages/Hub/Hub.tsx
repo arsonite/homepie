@@ -22,7 +22,7 @@ import React, { useState } from 'react';
 import { useAuth } from '@/api/AuthContext.tsx';
 
 // Apps
-import { EXTERNAL_APPS, ExternalApp } from '@/apps/registry.ts';
+import { DB_ADMIN_TILE, EXTERNAL_APPS, ExternalApp } from '@/apps/registry.ts';
 
 // Components
 import { TeaButton } from '@teatype/components/input/TeaButton';
@@ -39,12 +39,14 @@ import { updateSettings, useHubSettings } from '@/settings/hubSettings.ts';
 import './_style/Hub.scss';
 
 const Hub: React.FC = () => {
-    const { keepSignedIn, logout, setKeepSignedIn, username } = useAuth();
+    const { admin, keepSignedIn, logout, setKeepSignedIn, username } = useAuth();
     const { rememberUsername, simpleLogin } = useHubSettings();
     const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
 
     const [hoveredApp, setHoveredApp] = useState<ExternalApp | null>(null);
     const [focus, setFocus] = useState<ParticleFocus | undefined>(undefined);
+
+    const tiles = admin ? [...EXTERNAL_APPS, DB_ADMIN_TILE] : EXTERNAL_APPS;
 
     const hover = (app: ExternalApp | null, where?: ParticleFocus) => {
         setHoveredApp(app);
@@ -54,7 +56,7 @@ const Hub: React.FC = () => {
     return (
         <div id='hub'>
             <div id='hub-backdrop'>
-                {EXTERNAL_APPS.map((app) => (
+                {tiles.map((app) => (
                     <div
                         className={`hub-backdrop-layer${hoveredApp === app ? ' active' : ''}`}
                         key={app.name}
@@ -134,7 +136,7 @@ const Hub: React.FC = () => {
             </div>
 
             <div id='hub-apps'>
-                {EXTERNAL_APPS.map((app) => (
+                {tiles.map((app) => (
                     <AppTile key={app.name} app={app} onHover={hover} />
                 ))}
             </div>
