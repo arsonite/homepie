@@ -31,6 +31,10 @@ import { STRICT_MODE } from '@/const.ts';
 
 // Style
 import './_style/index.scss'; // Importing the global CSS file
+import '@teatype/style/globthemes.scss'; // The variables of the shared components (settings sidebar, buttons, inputs)
+
+// The shared components take their colors from the theme of the page
+document.documentElement.dataset.theme = 'dark';
 
 /**
  * Function to conditionally wrap a component in React's StrictMode.

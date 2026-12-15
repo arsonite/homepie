@@ -76,6 +76,8 @@ def _as_bool(value: str | None, default: bool) -> bool:
 
 @dataclass(frozen=True)
 class Settings:
+    assertion_key_file: Path
+    block_seconds: int
     cookie_domain: str | None
     cookie_secure: bool
     domain: str
@@ -109,6 +111,8 @@ def get_settings() -> Settings:
     dev = _as_bool(env.get("HOMEPIE_AUTH_DEV"), False)
 
     return Settings(
+        assertion_key_file=secrets_path / "assertion.key",
+        block_seconds=max(1, int(float(env.get("HOMEPIE_AUTH_BLOCK_MINUTES", "10")) * 60)),
         cookie_domain=None if dev else env.get("HOMEPIE_AUTH_COOKIE_DOMAIN") or None,
         cookie_secure=not dev,
         data_path=data_path,

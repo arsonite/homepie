@@ -24,32 +24,41 @@
 
 const AUTH_API_ROUTE = '/api/auth';
 
-type AuthFailure = 'invalid' | 'rate-limited' | 'unreachable';
+type AuthFailure = 'blocked' | 'invalid' | 'rate-limited' | 'unreachable';
 
 class AuthError extends Error {
     public readonly attemptsLeft: number | null;
+    /** Seconds until the user may try again, set when the failed attempts are used up */
+    public readonly blockedFor: number | null;
     public readonly failure: AuthFailure;
 
-    public constructor(failure: AuthFailure, attemptsLeft: number | null = null) {
+    public constructor(failure: AuthFailure, attemptsLeft: number | null = null, blockedFor: number | null = null) {
         super(failure);
         this.attemptsLeft = attemptsLeft;
+        this.blockedFor = blockedFor;
         this.failure = failure;
     }
+}
+
+interface Session {
+    keepSignedIn: boolean;
+    userId: string | null;
+    username: string;
 }
 
 /**
  * Asks the server whether the browser holds a valid session.
  *
- * @returns The name of the logged-in user, or null if there is no valid session.
+ * @returns The session, or null if there is none.
  */
-const getSession = async (): Promise<string | null> => {
+const getSession = async (): Promise<Session | null> => {
     try {
         const response = await fetch(`${AUTH_API_ROUTE}/session`, { credentials: 'same-origin' });
         if (!response.ok) {
             return null;
         }
-        const data = (await response.json()) as { username?: string };
-        return data.username ?? null;
+        const data = (await response.json()) as { keep_signed_in?: boolean; user_id?: string; username?: string };
+        return data.username ? { keepSignedIn: data.keep_signed_in === true, userId: data.user_id ?? null, username: data.username } : null;
     } catch {
         return null;
     }
@@ -58,14 +67,15 @@ const getSession = async (): Promise<string | null> => {
 /**
  * Logs in and thereby sets the session cookie (valid for all of homepie.net).
  *
- * @throws {AuthError} If the credentials are wrong, there were too many attempts or the server cannot be reached.
- * @returns The name of the logged-in user.
+ * @param remember Asks for a session that stays until the user logs out.
+ * @throws {AuthError} If the credentials are wrong, the user is blocked or the server cannot be reached.
+ * @returns The session of the logged-in user.
  */
-const login = async (username: string, password: string): Promise<string> => {
+const login = async (username: string, password: string, remember = false): Promise<Session> => {
     let response: Response;
     try {
         response = await fetch(`${AUTH_API_ROUTE}/login`, {
-            body: JSON.stringify({ password, username }),
+            body: JSON.stringify({ password, remember, username }),
             credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json' },
             method: 'POST',
@@ -75,17 +85,46 @@ const login = async (username: string, password: string): Promise<string> => {
     }
 
     if (response.status === 429) {
-        throw new AuthError('rate-limited');
+        // Blocked after too many failed attempts (the auth server says for how long) or limited by nginx (no body)
+        const data = (await response.json().catch(() => ({}))) as { blocked_for?: number };
+        const retryAfter = Number(response.headers.get('Retry-After'));
+        const seconds = data.blocked_for ?? (Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null);
+        throw seconds === null ? new AuthError('rate-limited') : new AuthError('blocked', 0, Math.ceil(seconds));
     }
     if (response.status === 401) {
-        const data = (await response.json().catch(() => ({}))) as { attempts_left?: number };
-        throw new AuthError('invalid', data.attempts_left ?? null);
+        const data = (await response.json().catch(() => ({}))) as { attempts_left?: number; blocked_for?: number };
+        throw data.blocked_for
+            ? new AuthError('blocked', 0, Math.ceil(data.blocked_for))
+            : new AuthError('invalid', data.attempts_left ?? null);
     }
     if (!response.ok) {
         throw new AuthError('unreachable');
     }
-    const data = (await response.json()) as { username?: string };
-    return data.username ?? username;
+    const data = (await response.json()) as { user_id?: string; username?: string };
+    return { keepSignedIn: remember, userId: data.user_id ?? null, username: data.username ?? username };
+};
+
+/**
+ * Changes whether the current session lasts until logout.
+ *
+ * @returns Whether the server now keeps the session, or null if the change failed.
+ */
+const setKeepSignedIn = async (keepSignedIn: boolean): Promise<boolean | null> => {
+    try {
+        const response = await fetch(`${AUTH_API_ROUTE}/session`, {
+            body: JSON.stringify({ keep_signed_in: keepSignedIn }),
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            method: 'PATCH',
+        });
+        if (!response.ok) {
+            return null;
+        }
+        const data = (await response.json()) as { keep_signed_in?: boolean };
+        return data.keep_signed_in === true;
+    } catch {
+        return null;
+    }
 };
 
 const logout = async (): Promise<void> => {
@@ -96,6 +135,7 @@ const logout = async (): Promise<void> => {
     }
 };
 
-export { AuthError, getSession, login, logout };
+export type { Session };
+export { AuthError, getSession, login, logout, setKeepSignedIn };
 
 export type { AuthFailure };

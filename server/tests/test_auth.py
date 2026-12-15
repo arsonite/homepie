@@ -32,6 +32,8 @@ HEADERS = {"Origin": "https://homepie.net"}
 @pytest.fixture
 def settings(tmp_path) -> Settings:
     return Settings(
+        assertion_key_file=tmp_path / "secrets" / "assertion.key",
+        block_seconds=600,
         cookie_domain=".homepie.net",
         cookie_secure=True,
         data_path=tmp_path / "data",
@@ -62,8 +64,9 @@ def client(settings, store) -> TestClient:
     return TestClient(create_app(settings), base_url="https://homepie.net")
 
 
-def login(client: TestClient, username: str = "burak", password: str = PASSWORD, **kwargs):
-    return client.post("/api/auth/login", json={"username": username, "password": password}, headers=HEADERS, **kwargs)
+def login(client: TestClient, username: str = "burak", password: str = PASSWORD, remember: bool = False, **kwargs):
+    body = {"username": username, "password": password, "remember": remember}
+    return client.post("/api/auth/login", json=body, headers=HEADERS, **kwargs)
 
 
 def test_password_is_hashed_and_encrypted_at_rest(settings, store):
@@ -98,7 +101,7 @@ def test_user_policy(store):
 def test_login_sets_domain_wide_cookie(client):
     response = login(client)
     assert response.status_code == 200
-    assert response.json() == {"username": "burak"}
+    assert response.json()["username"] == "burak"
     cookie = response.headers["set-cookie"]
     assert cookie.startswith(f"{SESSION_COOKIE_NAME}=")
     for attribute in ("HttpOnly", "Secure", "SameSite=lax", "Domain=.homepie.net", "Path=/"):
@@ -122,7 +125,7 @@ def test_session_and_verify_need_the_cookie(client):
     assert client.get("/api/auth/verify").status_code == 401
 
     login(client)
-    assert client.get("/api/auth/session").json() == {"username": "burak"}
+    assert client.get("/api/auth/session").json()["username"] == "burak"
     verified = client.get("/api/auth/verify")
     assert verified.status_code == 204
     assert verified.headers["x-auth-user"] == "burak"
@@ -180,9 +183,10 @@ def test_session_expires(settings, store, monkeypatch):
 
 
 def test_brute_force_is_throttled(client):
-    for _ in range(5):
-        assert login(client, username="nobody", password="wrong-password-123").status_code == 401
-    blocked = login(client, username="nobody", password="wrong-password-123")
+    # One client trying many names, each one stays below its own block
+    for index in range(20):
+        assert login(client, username=f"nobody{index}", password="wrong-password-123").status_code == 401
+    blocked = login(client, username="nobody-else", password="wrong-password-123")
     assert blocked.status_code == 429
     assert int(blocked.headers["retry-after"]) > 0
 
@@ -195,11 +199,35 @@ def test_attempts_are_counted_down(client):
     assert login(client).status_code == 200
 
 
-def test_user_is_deleted_after_three_failures(client, store):
-    left = [login(client, password="wrong-password-123").json()["attempts_left"] for _ in range(3)]
-    assert left == [2, 1, 0]
-    assert store.get("burak") is None
-    assert login(client).status_code == 401
+def test_user_is_blocked_for_ten_minutes_after_three_failures_and_not_deleted(client, store, monkeypatch):
+    results = [login(client, password="wrong-password-123").json() for _ in range(3)]
+    assert [result["attempts_left"] for result in results] == [2, 1, 0]
+    assert results[-1]["blocked_for"] == 600
+    assert store.get("burak") is not None
+
+    # Even the right password is refused during the block
+    blocked = login(client)
+    assert blocked.status_code == 429
+    assert 0 < int(blocked.headers["retry-after"]) <= 601
+    assert SESSION_COOKIE_NAME not in blocked.cookies
+
+    import time
+
+    real_time = time.time
+    monkeypatch.setattr(time, "time", lambda: real_time() + 601)
+    assert login(client).status_code == 200
+
+
+def test_failures_during_a_block_do_not_extend_it(client, monkeypatch):
+    for _ in range(3):
+        login(client, password="wrong-password-123")
+    import time
+
+    real_time = time.time
+    monkeypatch.setattr(time, "time", lambda: real_time() + 300)
+    assert login(client, password="wrong-password-123").status_code == 429
+    monkeypatch.setattr(time, "time", lambda: real_time() + 601)
+    assert login(client).status_code == 200
 
 
 def test_success_resets_the_counter(client, store):
@@ -208,21 +236,131 @@ def test_success_resets_the_counter(client, store):
     assert login(client).status_code == 200
     for _ in range(2):
         login(client, password="wrong-password-123")
-    assert store.get("burak") is not None
+    assert login(client).status_code == 200
 
 
-def test_failures_survive_a_restart(settings, store):
+def test_block_survives_a_restart(settings, store):
     first = TestClient(create_app(settings), base_url="https://homepie.net")
-    for _ in range(2):
+    for _ in range(3):
         login(first, password="wrong-password-123")
     second = TestClient(create_app(settings), base_url="https://homepie.net")
-    assert login(second, password="wrong-password-123").json()["attempts_left"] == 0
-    assert store.get("burak") is None
+    assert login(second).status_code == 429
 
 
-def test_unknown_user_gets_the_same_countdown(client):
-    left = [login(client, username="nobody", password="wrong-password-123").json()["attempts_left"] for _ in range(4)]
-    assert left == [2, 1, 0, 2]
+def test_unknown_user_gets_the_same_cycle(client):
+    results = [login(client, username="nobody", password="wrong-password-123") for _ in range(4)]
+    assert [r.status_code for r in results] == [401, 401, 401, 429]
+    assert [r.json().get("attempts_left") for r in results[:3]] == [2, 1, 0]
+
+
+def test_users_get_stable_ids_and_the_only_existing_user_owns_the_legacy_data(settings):
+    settings.users_file.parent.mkdir(parents=True, exist_ok=True)
+    vault = Vault.load(settings.key_file, create=True)
+    first = UserStore(settings.users_file, vault)
+    first.add("burak", PASSWORD)
+    raw = json.loads(settings.users_file.read_text())
+    # A file from before the ids
+    del raw["users"]["burak"]["id"]
+    settings.users_file.write_text(json.dumps(raw))
+
+    store = UserStore(settings.users_file, vault)
+    user_id = store.get("burak").id
+    assert len(user_id) == 32
+    assert store.legacy_owner == user_id
+    assert UserStore(settings.users_file, vault).get("burak").id == user_id
+
+    store.add("second", PASSWORD)
+    assert store.get("second").id != user_id
+    assert store.legacy_owner == user_id
+    store.set_password("burak", "another-correct-horse")
+    assert store.get("burak").id == user_id
+    store.delete("second")
+    store.add("second", PASSWORD)
+    assert len(UserStore(settings.users_file, vault).list()) == 2
+
+
+def test_fresh_install_has_no_legacy_owner(settings):
+    store = UserStore(settings.users_file, Vault.load(settings.key_file, create=True))
+    store.add("burak", PASSWORD)
+    assert store.legacy_owner is None
+
+
+def test_verify_hands_out_a_signed_assertion(client, store, settings):
+    from homepie_auth import assertion
+
+    assert login(client).status_code == 200
+    response = client.get("/api/auth/verify")
+    assert response.status_code == 204
+    user_id = store.get("burak").id
+    assert response.headers["x-auth-user-id"] == user_id
+    key = assertion.load_key(settings.assertion_key_file)
+    assert assertion.verify(key, response.headers["x-auth-assertion"]) == user_id
+    assert client.get("/api/auth/session").json()["user_id"] == user_id
+
+
+def test_assertion_cannot_be_forged_or_replayed_late(settings):
+    from homepie_auth import assertion
+
+    key = assertion.load_key(settings.assertion_key_file)
+    token = assertion.sign(key, "abc", now=1000)
+    assert assertion.verify(key, token, now=1010) == "abc"
+    assert assertion.verify(key, token, now=1000 + assertion.TTL_SECONDS) is None
+    assert assertion.verify(b"other", token, now=1010) is None
+    version, _, expires, mac = token.split(".")
+    assert assertion.verify(key, f"{version}.someone-else.{expires}.{mac}", now=1010) is None
+    assert assertion.verify(key, "garbage", now=1010) is None
+
+
+def test_assertion_format_matches_the_data_servers():
+    # The same vector is in teatype/py/tests/ci-cd/test_hsdb_tenancy.py, the two implementations must agree
+    from homepie_auth import assertion
+
+    token = assertion.sign(b"contract-key", "user123", now=1000)
+    assert token == "v1.user123.1060.dd0b5225c22139243bead6f12cca9cd6e11c5f0d3382c79b87867f8e2d98899c"
+
+
+def test_keep_signed_in_has_no_idle_expiry(settings, store, monkeypatch):
+    client = TestClient(create_app(settings), base_url="https://homepie.net")
+    response = login(client, remember=True)
+    assert response.status_code == 200
+    assert "Max-Age=34560000" in response.headers["set-cookie"]
+    import time
+
+    real_time = time.time
+    monkeypatch.setattr(time, "time", lambda: real_time() + 100 * 86400)
+    assert client.get("/api/auth/verify").status_code == 204
+    assert client.get("/api/auth/session").json()["keep_signed_in"] is True
+
+    # Turning it off puts the normal limits back, from now on
+    off = client.patch("/api/auth/session", json={"keep_signed_in": False}, headers=HEADERS)
+    assert off.status_code == 200
+    assert client.get("/api/auth/session").json()["keep_signed_in"] is False
+    monkeypatch.setattr(time, "time", lambda: real_time() + 100 * 86400 + settings.session_idle_seconds + 1)
+    assert client.get("/api/auth/verify").status_code == 401
+
+
+def test_normal_session_still_expires_idle(settings, store, monkeypatch):
+    client = TestClient(create_app(settings), base_url="https://homepie.net")
+    login(client)
+    import time
+
+    real_time = time.time
+    monkeypatch.setattr(time, "time", lambda: real_time() + settings.session_idle_seconds + 1)
+    assert client.get("/api/auth/verify").status_code == 401
+
+
+def test_keep_signed_in_still_ends_with_a_password_change(settings, store):
+    client = TestClient(create_app(settings), base_url="https://homepie.net")
+    login(client, remember=True)
+    store.set_password("burak", "another-correct-horse")
+    assert client.get("/api/auth/verify").status_code == 401
+
+
+def test_patching_the_session_needs_a_session_and_our_origin(client):
+    assert client.patch("/api/auth/session", json={"keep_signed_in": True}, headers=HEADERS).status_code == 401
+    login(client)
+    evil = client.patch("/api/auth/session", json={"keep_signed_in": True}, headers={"Origin": "https://evil.example"})
+    assert evil.status_code == 403
 
 
 def test_foreign_origin_is_rejected(client):

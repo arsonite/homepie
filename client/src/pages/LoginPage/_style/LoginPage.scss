@@ -172,6 +172,22 @@
         }
     }
 
+    // Shown at the bottom while the server refuses the login, the hearts alone are only visible while typing
+    #login-blocked {
+        position: absolute;
+        bottom: calc(2rem + env(safe-area-inset-bottom));
+        left: 50%;
+        transform: translateX(-50%);
+
+        color: rgba(255, 255, 255, 0.8);
+        font-size: 1.1rem;
+        letter-spacing: 0.05rem;
+        text-align: center;
+        white-space: nowrap;
+
+        z-index: $global_z_login_page_display_text;
+    }
+
     #letter-count {
         user-select: none;
 

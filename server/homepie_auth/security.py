@@ -17,6 +17,8 @@ Server side sessions and brute force protection.
 
 The browser only holds a random token. The server keeps the SHA-256 of it, so a leaked sessions.json cannot be
 used to log in. Sessions slide: every use pushes the idle expiry back, up to an absolute maximum lifetime.
+A "keep me signed in" session has no idle expiry and only ends at its (very distant) absolute maximum, a logout,
+or a password change.
 """
 
 from __future__ import annotations
@@ -35,6 +37,9 @@ from pathlib import Path
 # Sliding the expiry does not need to hit the disk every time
 PERSIST_INTERVAL_SECONDS = 300
 
+# "Forever" for a session that is kept: ten years
+PERSISTENT_MAX_SECONDS = 10 * 365 * 86400
+
 
 @dataclass
 class Session:
@@ -43,6 +48,8 @@ class Session:
     last_seen: float
     stamp: str
     username: str
+    # No idle expiry, ends with a logout, a password change or after PERSISTENT_MAX_SECONDS
+    persistent: bool = False
 
 
 class SessionStore:
@@ -55,15 +62,16 @@ class SessionStore:
         self._sessions: dict[str, Session] = {}
         self._load()
 
-    def create(self, username: str, stamp: str) -> str:
+    def create(self, username: str, stamp: str, persistent: bool = False) -> str:
         token = secrets.token_urlsafe(32)
         now = time.time()
         with self._lock:
             self._purge_expired(now)
             self._sessions[self._key(token)] = Session(
                 created_at=now,
-                expires_at=now + self._idle_seconds,
+                expires_at=now + (PERSISTENT_MAX_SECONDS if persistent else self._idle_seconds),
                 last_seen=now,
+                persistent=persistent,
                 stamp=stamp,
                 username=username,
             )
@@ -77,16 +85,33 @@ class SessionStore:
             session = self._sessions.get(key)
             if session is None:
                 return None
-            absolute_end = session.created_at + self._max_seconds
+            absolute_end = session.created_at + (PERSISTENT_MAX_SECONDS if session.persistent else self._max_seconds)
             if now >= session.expires_at or now >= absolute_end:
                 del self._sessions[key]
                 self._persist(now, force=True)
                 return None
             session.last_seen = now
-            session.expires_at = min(now + self._idle_seconds, absolute_end)
+            session.expires_at = absolute_end if session.persistent else min(now + self._idle_seconds, absolute_end)
             self._persist(now)
             return session
 
+    def set_persistent(self, token: str, persistent: bool) -> Session | None:
+        """Switches "keep me signed in" of a session. Turning it off starts the normal idle window from now."""
+        key = self._key(token)
+        now = time.time()
+        with self._lock:
+            session = self._sessions.get(key)
+            if session is None:
+                return None
+            session.persistent = persistent
+            if persistent:
+                session.expires_at = session.created_at + PERSISTENT_MAX_SECONDS
+            else:
+                # The normal lifetime counts from the login again, a session that was kept for a year must not run on
+                session.created_at = now
+                session.expires_at = now + self._idle_seconds
+            self._persist(now, force=True)
+            return session
     def revoke(self, token: str) -> None:
         with self._lock:
             if self._sessions.pop(self._key(token), None) is not None:
@@ -177,29 +202,65 @@ class FailedAttempts:
     Counts consecutive failed logins per username, whether or not the user exists, so that the answer never reveals
     which usernames exist. Persisted, so that a restart or a page reload does not give new attempts. The counter of a
     name is forgotten after `forget_seconds` without a failure.
+
+    After `max_failed` failures in a row the name is blocked for `block_seconds`: logins are refused during that time,
+    even with the right password. A block never deletes anything, it only passes.
     """
 
-    def __init__(self, path: Path, forget_seconds: int = 86400, max_entries: int = 1000) -> None:
+    def __init__(
+        self,
+        path: Path,
+        max_failed: int = 3,
+        block_seconds: int = 600,
+        forget_seconds: int = 86400,
+        max_entries: int = 1000,
+    ) -> None:
         self._path = path
+        self._block_seconds = block_seconds
         self._forget_seconds = forget_seconds
         self._max_entries = max_entries
+        self._max_failed = max_failed
         self._lock = threading.Lock()
+        # name -> [consecutive failures, time of the last one, blocked until (0 = not blocked)]
         self._entries: dict[str, list[float]] = {}
         self._load()
 
-    def failed(self, username: str) -> int:
-        """Records a failure and returns the number of consecutive failures."""
+    def blocked_for(self, username: str) -> int:
+        """Seconds until the name may log in again, 0 if it is not blocked."""
+        now = time.time()
+        with self._lock:
+            entry = self._entries.get(username)
+            if not entry or entry[2] <= now:
+                return 0
+            return max(1, int(entry[2] - now) + 1)
+
+    def failed(self, username: str) -> tuple[int, int]:
+        """Records a failure, returns (attempts left, seconds blocked). Blocks at the last failure."""
         now = time.time()
         with self._lock:
             self._entries = {
-                name: entry for name, entry in self._entries.items() if now - entry[1] < self._forget_seconds
+                name: entry
+                for name, entry in self._entries.items()
+                if entry[2] > now or now - entry[1] < self._forget_seconds
             }
-            count = int(self._entries.pop(username, [0, now])[0]) + 1
-            self._entries[username] = [count, now]
+            count, _, blocked_until = self._entries.pop(username, [0, now, 0.0])
+            if blocked_until > now:
+                # Failures during a block do not extend it, otherwise anybody could keep a name blocked forever
+                self._entries[username] = [count, now, blocked_until]
+                return 0, max(1, int(blocked_until - now) + 1)
+            count = int(count) + 1
+            blocked_until = 0.0
+            if count >= self._max_failed:
+                # The next series of attempts starts from scratch after the block
+                blocked_until = now + self._block_seconds
+                count = 0
+            self._entries[username] = [count, now, blocked_until]
             while len(self._entries) > self._max_entries:
                 del self._entries[next(iter(self._entries))]
             self._persist()
-            return count
+            if blocked_until:
+                return 0, self._block_seconds
+            return self._max_failed - count, 0
 
     def clear(self, username: str) -> None:
         with self._lock:
@@ -209,7 +270,10 @@ class FailedAttempts:
     def _load(self) -> None:
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
-            self._entries = {name: [int(entry[0]), float(entry[1])] for name, entry in raw.items()}
+            self._entries = {
+                name: [int(entry[0]), float(entry[1]), float(entry[2]) if len(entry) > 2 else 0.0]
+                for name, entry in raw.items()
+            }
         except (FileNotFoundError, ValueError, TypeError, IndexError, AttributeError):
             self._entries = {}
 

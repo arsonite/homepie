@@ -19,7 +19,7 @@ User management, normally started through scripts/server/manage-users:
     manage-users add <username>
     manage-users passwd <username>
     manage-users delete <username>
-    manage-users list
+    manage-users list        username, id, created
 
 Passwords are asked for interactively (never as an argument, those end up in the shell history), or read from
 stdin when it is not a terminal, e.g. `printf '%s' "$PASSWORD" | manage-users add burak`.
@@ -85,8 +85,8 @@ def main(argv: list[str] | None = None) -> int:
             users = open_store(create_key=False).list()
             if not users:
                 print("No users yet. Create one with: manage-users add <username>")
-            for username, created_at in users:
-                print(f"{username}\t{created_at}")
+            for username, user_id, created_at in users:
+                print(f"{username}\t{user_id}\t{created_at}")
     except (UserError, VaultError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1

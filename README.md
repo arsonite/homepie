@@ -71,6 +71,7 @@ scripts/build/install-nginx                    # nginx + firewall
 
 scripts/server/install                         # /var/lib/homepie, python venv, encryption key
 scripts/server/manage-users add <name>         # without a user nobody can log in
+scripts/users-db/start                         # mirrors the users into the HSDB `homepie` (optional)
 scripts/client/start-client-prod               # build client, install nginx config, start auth server, health check
 ```
 
@@ -118,10 +119,39 @@ The start, stop and is-running scripts need the teatype environment, like the cl
 -   The session is the cookie `homepie_session` (`HttpOnly`, `Secure`, `Domain=.homepie.net`), valid on `homepie.net`
     and all subdomains. 72 h idle / 30 days max. nginx checks it for **every** request via `auth_request`:
     unauthenticated visitors are redirected to `https://homepie.net/login` (from an app with `?app=<name>`).
--   Apps get the user in the header `X-Homepie-User` and never see the session cookie. They must listen on
-    `127.0.0.1` only.
--   3 wrong passwords in a row (the 3 hearts) **delete the user**. Re-create it with `scripts/server/manage-users add <name>`. Change the limit with `HOMEPIE_AUTH_MAX_FAILED_ATTEMPTS` in `.env`. Careful: anyone who knows a username can delete it this way.
+-   Apps get the user in the headers `X-Homepie-User` and `X-Homepie-Assertion` and never see the session cookie. They
+    must listen on `127.0.0.1` only (a direct hit gets no valid assertion, so the data API answers `401`).
+-   3 wrong passwords in a row (the 3 hearts) **block that user for 10 minutes** (`HOMEPIE_AUTH_BLOCK_MINUTES`,
+    attempts: `HOMEPIE_AUTH_MAX_FAILED_ATTEMPTS`). Nothing is deleted. During the block every attempt is refused, even
+    with the right password, and the lockscreen shows a countdown. Trade-off: anyone who knows a username can block it
+    for 10 minutes; a blocked login resets itself, there is no unblock command.
 -   5 failed logins per client lock login for 15 minutes.
+-   **Hub settings** (gear next to your name, stored per device in the browser): plain username/password form instead
+    of the lockscreen (browsers can autofill it), remember the username, and *keep me signed in until I log out*
+    (400 day cookie, renewed on use, ended by logout or a password change). The password is never stored.
+
+### Several users and data separation
+
+Every user has a stable id (in `users.json`; the oldest user is the *legacy owner*). The data of all apps is separated by it:
+
+-   nginx asks the auth server, which answers with a signed assertion (HMAC, valid 60 s, key
+    `/var/lib/homepie/secrets/assertion.key`, created automatically). nginx overwrites `X-Homepie-Assertion` on every
+    request, so a client cannot forge it.
+-   Apps use `hsdb.init(..., tenancy=signed_header_owner(<key file>))` (teatype). Every entry carries `user_id`; reads
+    and writes only touch the own entries, requests without a valid assertion get `401`.
+-   Existing data is stamped with the legacy owner's id by the migrations `lockkliye/migrations/0001_owned_by_user.py`
+    and `tickfit/migrations/0008_owned_by_user.py`. **Back up `/var/lib/hsdb` before the first start.**
+-   The frontend asks `/_homepie/me` (answered by nginx) and gives other users separate IndexedDB names
+    (`<name>--<userId>`); the legacy owner keeps the old names. Service workers never cache `/hsdb/` or `/_homepie/`.
+-   The user list is mirrored into the HSDB `homepie` (model `User`, `id` = user id, no secrets) by
+    `scripts/users-db/start|stop|is-running` (port `HOMEPIE_HSDB_PORT`, localhost only, no nginx route). Credentials stay
+    in `users.json`, so logging in never depends on that database.
+
+### Hardening (nginx)
+
+Security headers (HSTS, CSP subset, COOP/CORP, Permissions-Policy), request and connection limits, body limits (1 MB on
+homepie.net, 26 MB on apps), `server_tokens off` and `404` for dotfiles and files such as `.env`, `.sql`, `.log`, `.key`
+are in `nginx/snippets/homepie-*.conf` and `nginx/conf.d/00-homepie-hardening.conf`. Apply with `scripts/build/deploy nginx`.
 
 ### Configuration
 
@@ -201,7 +231,8 @@ differs from the public IP (CGNAT), port forwarding cannot work, use a Cloudflar
 | `500` on every page                       | Auth server not running: `scripts/server/start --env prod --detached`              |
 | Login always fails                        | No user yet (`manage-users list`), or a prod-mode auth server used with `client/start --env dev` |
 | Asked to log in again on every subdomain  | Auth server was started with `--dev`, or `HOMEPIE_AUTH_COOKIE_DOMAIN` is not `.homepie.net` |
-| `429` on login                            | Too many failed attempts, wait 15 minutes                                          |
+| `429` on login / "try again in 10:00"     | 3 wrong passwords block the user for 10 minutes, 5 failures per client lock login for 15 |
+| `401` from `/hsdb/...` on an app          | No valid assertion: not logged in, or opened by IP instead of `<app>.homepie.net`   |
 | `502` on `<app>.homepie.net`              | The app is not running on the port from `00-homepie-apps.conf`                     |
 | Hub shown instead of the app              | App missing in `00-homepie-apps.conf` (or nginx not reloaded)                      |
 

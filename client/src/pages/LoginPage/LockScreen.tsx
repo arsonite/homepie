@@ -22,6 +22,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthError } from '@/api/auth.ts';
 import { useAuth } from '@/api/AuthContext.tsx';
 
+// Hooks
+import useCountdown, { formatCountdown } from '@/util/useCountdown.ts';
+
 // Components
 import CollisionParticles from '@/components/Particles/CollisionParticles.tsx';
 import Icon from '@/components/Icon.tsx';
@@ -49,7 +52,7 @@ const MIN_FONT_SIZE_IN_REM = 2.5; // Minimum font size in rem units
 // TODO: Fix particles performance issues on rerender/make proper deconstruction
 // TODO: Implement different display box for username, so that i can shift to the top and also fix spacing
 // Implement parallax effect
-const LoginPage: React.FC = (): JSX.Element => {
+const LockScreen: React.FC = (): JSX.Element => {
     const { login } = useAuth(); // Logging in flips the platform to the authenticated routes
 
     // State to track active input
@@ -66,6 +69,8 @@ const LoginPage: React.FC = (): JSX.Element => {
     const [passwordMode, setPasswordMode] = useState<boolean>(false);
     // State to store the current username input
     const [username, setUsername] = useState<string>('');
+    // Seconds left of the block after the last failed attempt, 0 when nothing blocks the login
+    const [blockedSeconds, startBlock] = useCountdown();
 
     // Memoized Sound instance for error feedback
     const error_sound = useMemo(() => new Sound('error'), []);
@@ -90,6 +95,13 @@ const LoginPage: React.FC = (): JSX.Element => {
     // Ref array to store individual letter elements
     const letterRefs = useRef<(HTMLDivElement | null)[]>([]);
 
+    // The hearts are full again when the block is over
+    useEffect(() => {
+        if (blockedSeconds === 0) {
+            setErrorCount((count) => (count >= MAX_ATTEMPTS ? 0 : count));
+        }
+    }, [blockedSeconds]);
+
     const showError = useCallback(() => {
         setIsError(true); // Trigger error state
         setTimeout(() => setIsError(false), 250); // Reset error state after delay
@@ -101,7 +113,7 @@ const LoginPage: React.FC = (): JSX.Element => {
         if (submittingRef.current) {
             return;
         }
-        if (input.length === 0) {
+        if (input.length === 0 || blockedSeconds > 0) {
             showError();
             return;
         }
@@ -114,12 +126,13 @@ const LoginPage: React.FC = (): JSX.Element => {
             // Wrong credentials, too many attempts and an unreachable server all look the same to the user
             if (!(error instanceof AuthError)) {
                 console.error(error);
+            } else if (error.blockedFor !== null) {
+                // The server blocks the user for a while (nobody is deleted), so reloading the page does not help either
+                setErrorCount(MAX_ATTEMPTS);
+                startBlock(error.blockedFor);
             } else if (error.attemptsLeft !== null) {
-                // The server counts, so reloading the page does not give new attempts. At 0 the user is deleted.
+                // The server counts, so reloading the page does not give new attempts
                 setErrorCount(Math.min(MAX_ATTEMPTS, Math.max(MAX_ATTEMPTS - error.attemptsLeft, 0)));
-                if (error.attemptsLeft === 0) {
-                    setTimeout(() => setErrorCount(0), 3000); // The server starts counting from scratch
-                }
             }
             setInput('');
             setDisplayText([]);
@@ -127,7 +140,7 @@ const LoginPage: React.FC = (): JSX.Element => {
         } finally {
             submittingRef.current = false;
         }
-    }, [input, login, showError, username]);
+    }, [blockedSeconds, input, login, showError, startBlock, username]);
 
     const handleUsername = useCallback(() => {
         if (input.length === 0) {
@@ -335,6 +348,12 @@ const LoginPage: React.FC = (): JSX.Element => {
                 ))}
             </div>
 
+            {blockedSeconds > 0 && (
+                <div id='login-blocked' role='status'>
+                    Locked, try again in {formatCountdown(blockedSeconds)}
+                </div>
+            )}
+
             {passwordMode && (
                 <div id='username-display'>
                     <p>{username}</p>
@@ -392,4 +411,4 @@ const LoginPage: React.FC = (): JSX.Element => {
     );
 };
 
-export default LoginPage;
+export default LockScreen;

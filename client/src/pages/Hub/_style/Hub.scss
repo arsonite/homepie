@@ -45,6 +45,21 @@
         }
     }
 
+    // The settings sheet of the shared sidebar, above everything of the hub. Only a panel on the left, not the whole screen.
+    #hub-settings {
+        .tea-sidebar--mobile {
+            right: auto;
+            width: min(24rem, 100%);
+            border-right: 1px solid rgba(255, 255, 255, 0.12);
+        }
+
+        // The sidebar leaves a rail when it is closed, which the hub does not want
+        .tea-rail,
+        .tea-rail-background {
+            display: none;
+        }
+    }
+
     #hub-apps {
         position: absolute;
         inset: 0;

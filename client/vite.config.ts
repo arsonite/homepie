@@ -18,8 +18,12 @@
 // Package imports
 import { defineConfig } from 'vite';
 import fs from 'fs';
+import { resolve } from 'path';
 import react from '@vitejs/plugin-react';
 import Terminal from 'vite-plugin-terminal'
+
+// The shared components (TeaSidebar, TeaButton, ...), see /usr/local/src/teatype
+const TEATYPE_PATH = resolve(__dirname, '../../teatype/ts').replace(/\\/g, '/');
 
 // Read environment variables
 const VITE_PORT = Number(process.env.VITE_PORT) || 443;
@@ -48,11 +52,17 @@ export default defineConfig({
   css: {
     preprocessorOptions: {
       scss: {
-        additionalData: `
+        // The shared teatype components (settings sidebar, buttons, inputs) rely on its variables instead
+        additionalData: (source: string, filename: string) =>
+          filename.replace(/\\/g, '/').includes('/teatype/ts/')
+            ? filename.includes('globvars')
+              ? source
+              : `@use "${TEATYPE_PATH}/style/globvars" as *;\n${source}`
+            : `
           @import "./src/_style/global-assets.scss";
           @import "./src/_style/global-variables.scss";
           @import "./src/_style/global-z-indices.scss";
-        `,
+        ${source}`,
       },
     },
   },
@@ -98,7 +108,12 @@ export default defineConfig({
    * Allows nested components in source code to resolve the absolute path via "@".
    */
   resolve: {
-    alias: [{ find: '@', replacement: '/src' }],
+    alias: [
+      { find: '@', replacement: '/src' },
+      { find: '@teatype', replacement: TEATYPE_PATH },
+    ],
+    // The shared components live outside of this project and have their own node_modules: there must only be one React
+    dedupe: ['react', 'react-dom'],
   },
 
   /**

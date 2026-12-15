@@ -18,9 +18,13 @@ The user database: one JSON file in the data directory.
     {
         "version": 1,
         "users": {
-            "burak": {"created_at": "2025-01-01T12:00:00+00:00", "password": "<Fernet token of the scrypt hash>"}
-        }
+            "burak": {"id": "<32 hex characters>", "created_at": "...", "password": "<Fernet token of the scrypt hash>"}
+        },
+        "legacy_owner": "<id of the only user at the time the ids were introduced>"
     }
+
+The id never changes and is never reused (a deleted and re-created name is another user). It is what all data of the
+apps is tagged with. `legacy_owner` is the user that owns the data that existed before the apps were multi-user.
 
 The file is replaced atomically, so the running server can read it while `manage-users` writes it. The server
 notices changes through the modification time, new users and password changes need no restart.
@@ -35,6 +39,7 @@ import os
 import re
 import tempfile
 import threading
+import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -54,6 +59,7 @@ class UserError(ValueError):
 
 @dataclass(frozen=True)
 class User:
+    id: str
     username: str
     password_hash: str
     # Changes whenever the password changes, sessions created with an older stamp are no longer valid
@@ -91,9 +97,16 @@ class UserStore:
     def get(self, username: str) -> User | None:
         return self._load().get(normalize_username(username))
 
-    def list(self) -> list[tuple[str, str]]:
-        raw = self._read_raw()
-        return sorted((name, entry.get("created_at", "")) for name, entry in raw["users"].items())
+    def list(self) -> list[tuple[str, str, str]]:
+        """(username, id, created_at) of every user"""
+        self._load() # Hands out the ids of users from before they existed, and keeps them
+        users = self._read_raw()["users"]
+        return sorted((name, entry["id"], entry.get("created_at", "")) for name, entry in users.items())
+
+    @property
+    def legacy_owner(self) -> str | None:
+        self._load()
+        return self._read_raw().get("legacy_owner")
 
     def add(self, username: str, password: str) -> None:
         username = validate_username(username)
@@ -101,7 +114,7 @@ class UserStore:
         with self._transaction() as raw:
             if username in raw["users"]:
                 raise UserError(f"User '{username}' already exists.")
-            raw["users"][username] = self._entry(password, datetime.now(timezone.utc).isoformat())
+            raw["users"][username] = self._entry(password, datetime.now(timezone.utc).isoformat(), uuid.uuid4().hex)
 
     def set_password(self, username: str, password: str) -> None:
         username = normalize_username(username)
@@ -109,7 +122,8 @@ class UserStore:
         with self._transaction() as raw:
             if username not in raw["users"]:
                 raise UserError(f"User '{username}' does not exist.")
-            raw["users"][username] = self._entry(password, raw["users"][username].get("created_at", ""))
+            old = raw["users"][username]
+            raw["users"][username] = self._entry(password, old.get("created_at", ""), old.get("id") or uuid.uuid4().hex)
 
     def delete(self, username: str) -> None:
         username = normalize_username(username)
@@ -118,8 +132,20 @@ class UserStore:
                 raise UserError(f"User '{username}' does not exist.")
             del raw["users"][username]
 
-    def _entry(self, password: str, created_at: str) -> dict[str, str]:
-        return {"created_at": created_at, "password": self._vault.encrypt(hash_password(password))}
+    def _entry(self, password: str, created_at: str, user_id: str) -> dict[str, str]:
+        return {"id": user_id, "created_at": created_at, "password": self._vault.encrypt(hash_password(password))}
+
+    @staticmethod
+    def _ensure_ids(raw: dict) -> dict:
+        """Gives users from before the ids their id."""
+        legacy_candidate = False
+        for entry in raw["users"].values():
+            if not entry.get("id"):
+                entry["id"] = uuid.uuid4().hex
+                legacy_candidate = True
+        if "legacy_owner" not in raw and legacy_candidate and len(raw["users"]) == 1:
+            raw["legacy_owner"] = next(iter(raw["users"].values()))["id"]
+        return raw
 
     def _signature(self) -> tuple[int, int] | None:
         try:
@@ -142,8 +168,11 @@ class UserStore:
         with self._lock:
             if signature != self._cache_signature:
                 raw = self._read_raw()
+                if any(not entry.get("id") for entry in raw["users"].values()):
+                    raw = self._migrate_ids()
                 self._cache = {
                     name: User(
+                        id=entry["id"],
                         username=name,
                         password_hash=self._vault.decrypt(entry["password"]),
                         stamp=hashlib.sha256(entry["password"].encode()).hexdigest()[:16],
@@ -153,12 +182,18 @@ class UserStore:
                 self._cache_signature = signature
             return self._cache
 
+    def _migrate_ids(self) -> dict:
+        with self._transaction() as raw:
+            self._ensure_ids(raw)
+        self._cache_signature = None
+        return raw
+
     @contextmanager
     def _transaction(self) -> Iterator[dict]:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with open(self._path.with_suffix(".lock"), "a") as lock_file:
             fcntl.flock(lock_file, fcntl.LOCK_EX)
-            raw = self._read_raw()
+            raw = self._ensure_ids(self._read_raw())
             yield raw
             self._write_atomically(raw)
 

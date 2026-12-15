@@ -15,10 +15,11 @@
 """
 HTTP API of the auth server. It listens on 127.0.0.1 only, nginx is the one talking to the internet.
 
-    POST /api/auth/login     {"username", "password"} -> sets the session cookie
-    POST /api/auth/logout    -> revokes the session and clears the cookie
-    GET  /api/auth/session   -> 200 {"username"} or 401, used by the client
-    GET  /api/auth/verify    -> 204 + X-Auth-User or 401, used by nginx `auth_request` for every protected request
+    POST  /api/auth/login    {"username", "password", "remember"?} -> sets the session cookie, "remember" keeps it forever
+    POST  /api/auth/logout   -> revokes the session and clears the cookie
+    GET   /api/auth/session  -> 200 {"username", "user_id", "keep_signed_in"} or 401, used by the client
+    PATCH /api/auth/session  {"keep_signed_in"} -> switches "keep me signed in" of the current session
+    GET   /api/auth/verify   -> 204 + X-Auth-User, X-Auth-User-Id, X-Auth-Assertion or 401, used by nginx `auth_request`
     GET  /api/auth/health    -> 200
 
 The session cookie is scoped to the whole domain (".homepie.net"), so one login covers all subdomains.
@@ -33,6 +34,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from . import assertion
 from .config import SESSION_COOKIE_NAME, Settings, get_settings
 from .crypto import DUMMY_HASH, Vault, verify_password
 from .security import FailedAttempts, LoginRateLimiter, SessionStore
@@ -49,12 +51,19 @@ if not logger.handlers:
 
 NO_STORE = {"Cache-Control": "no-store"}
 LOOPBACK_HOSTS = {"127.0.0.1", "::1"}
+PERSISTENT_COOKIE_SECONDS = 400 * 86400
 
 
 class LoginRequest(BaseModel):
     # Generous upper bounds, they only protect the hashing from absurd input. The real policy is applied on creation.
     password: str = Field(max_length=256, min_length=1)
     username: str = Field(max_length=64, min_length=1)
+    # "Keep me signed in": a session without idle expiry
+    remember: bool = False
+
+
+class SessionPatch(BaseModel):
+    keep_signed_in: bool
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -63,7 +72,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     users = UserStore(settings.users_file, Vault.load(settings.key_file))
     sessions = SessionStore(settings.sessions_file, settings.session_idle_seconds, settings.session_max_seconds)
     limiter = LoginRateLimiter()
-    failed_attempts = FailedAttempts(settings.failed_attempts_file)
+    failed_attempts = FailedAttempts(
+        settings.failed_attempts_file, max_failed=settings.max_failed_attempts, block_seconds=settings.block_seconds
+    )
+    assertion_key = assertion.load_key(settings.assertion_key_file)
 
     app = FastAPI(docs_url=None, openapi_url=None, redoc_url=None, title="homepie auth")
 
@@ -78,6 +90,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Browsers always send Origin on cross-site POSTs. Allow our own domain and same-origin requests only."""
         origin = request.headers.get("origin")
         if origin is None:
+            if request.headers.get("sec-fetch-site") == "cross-site":
+                raise HTTPException(status_code=403, detail="Forbidden")
             return
         origin_host = urlsplit(origin).hostname or ""
         own_host = request.headers.get("host", "").split(":")[0]
@@ -99,6 +113,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return None
         return session
 
+    def set_session_cookie(response: Response, token: str, persistent: bool) -> None:
+        response.set_cookie(
+            SESSION_COOKIE_NAME,
+            token,
+            domain=settings.cookie_domain,
+            httponly=True,
+            # Browsers cap the lifetime of a cookie at about 400 days, so a kept session renews it on every /session
+            max_age=PERSISTENT_COOKIE_SECONDS if persistent else settings.session_max_seconds,
+            path="/",
+            samesite="lax",
+            secure=settings.cookie_secure,
+        )
+
     def clear_cookie(response: Response) -> None:
         response.delete_cookie(
             SESSION_COOKIE_NAME,
@@ -119,45 +146,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if wait:
             raise HTTPException(status_code=429, detail="Too many attempts", headers={"Retry-After": str(wait), **NO_STORE})
 
+        # Blocked names are refused whatever they send, unknown names go through the same cycle as known ones
+        blocked = failed_attempts.blocked_for(username)
+        if blocked:
+            raise HTTPException(
+                status_code=429,
+                detail="Blocked",
+                headers={"Retry-After": str(blocked), **NO_STORE},
+            )
+
         user = users.get(username)
         # Always hash, so that response times do not reveal whether a username exists
         valid = verify_password(body.password, user.password_hash if user else DUMMY_HASH)
         if user is None or not valid:
             limiter.failed(client, username)
+            attempts_left, blocked_for = failed_attempts.failed(username)
             logger.warning("Failed login for %r from %s", username[:64], client)
-            failures = failed_attempts.failed(username)
-            attempts_left = max(settings.max_failed_attempts - failures, 0)
-            if attempts_left == 0:
-                # Unknown names run through the same cycle, so the answer is identical for them
-                failed_attempts.clear(username)
-                if user is not None:
-                    try:
-                        users.delete(username)
-                        logger.warning("Deleted %r after %d failed logins", username, failures)
-                    except UserError:
-                        pass
-            return JSONResponse(
-                status_code=401,
-                content={"detail": "Invalid credentials", "attempts_left": attempts_left},
-                headers=NO_STORE,
-            )
+            if blocked_for:
+                logger.warning("Blocked %r for %d seconds after %d failed logins", username[:64], blocked_for, settings.max_failed_attempts)
+            content = {"detail": "Invalid credentials", "attempts_left": attempts_left}
+            if blocked_for:
+                content["blocked_for"] = blocked_for
+            return JSONResponse(status_code=401, content=content, headers=NO_STORE)
 
         limiter.succeeded(client, username)
         failed_attempts.clear(username)
-        token = sessions.create(user.username, user.stamp)
-        response.set_cookie(
-            SESSION_COOKIE_NAME,
-            token,
-            domain=settings.cookie_domain,
-            httponly=True,
-            max_age=settings.session_max_seconds,
-            path="/",
-            samesite="lax",
-            secure=settings.cookie_secure,
-        )
+        token = sessions.create(user.username, user.stamp, persistent=body.remember)
+        set_session_cookie(response, token, body.remember)
         response.headers.update(NO_STORE)
-        logger.info("Login of %r from %s", user.username, client)
-        return {"username": user.username}
+        logger.info("Login of %r from %s%s", user.username, client, " (kept signed in)" if body.remember else "")
+        return {"username": user.username, "user_id": user.id}
 
     @app.post("/api/auth/logout")
     def logout(request: Request, response: Response):
@@ -175,14 +193,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response.headers.update(NO_STORE)
         if current is None:
             raise HTTPException(status_code=401, detail="Not authenticated", headers=NO_STORE)
-        return {"username": current.username}
+        if current.persistent:
+            set_session_cookie(response, request.cookies[SESSION_COOKIE_NAME], True)
+        return {"username": current.username, "user_id": users.get(current.username).id, "keep_signed_in": current.persistent}
+
+    @app.patch("/api/auth/session")
+    def patch_session(body: SessionPatch, request: Request, response: Response):
+        check_origin(request)
+        current = current_session(request)
+        response.headers.update(NO_STORE)
+        if current is None:
+            raise HTTPException(status_code=401, detail="Not authenticated", headers=NO_STORE)
+        token = request.cookies[SESSION_COOKIE_NAME]
+        updated = sessions.set_persistent(token, body.keep_signed_in)
+        if updated is None:
+            raise HTTPException(status_code=401, detail="Not authenticated", headers=NO_STORE)
+        set_session_cookie(response, token, body.keep_signed_in)
+        logger.info("%r %s keep signed in", current.username, "turned on" if body.keep_signed_in else "turned off")
+        return {"keep_signed_in": updated.persistent}
 
     @app.get("/api/auth/verify")
     def verify(request: Request):
         current = current_session(request)
         if current is None:
             return Response(status_code=401, headers=NO_STORE)
-        return Response(status_code=204, headers={"X-Auth-User": current.username, **NO_STORE})
+        user = users.get(current.username)
+        headers = {
+            "X-Auth-User": current.username,
+            "X-Auth-User-Id": user.id,
+            "X-Auth-Assertion": assertion.sign(assertion_key, user.id),
+            **NO_STORE,
+        }
+        if users.legacy_owner == user.id:
+            headers["X-Auth-Legacy-Owner"] = "1"
+        return Response(status_code=204, headers=headers)
 
     @app.get("/api/auth/health")
     def health():

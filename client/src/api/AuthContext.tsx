@@ -21,11 +21,18 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 // API
 import * as AuthAPI from '@/api/auth.ts';
 
+// Settings
+import { getSettings, updateSettings } from '@/settings/hubSettings.ts';
+
 type AuthStatus = 'loading' | 'authenticated' | 'anonymous';
 
 interface AuthContextValue {
+    /** Whether the session of this login lasts until logout (what the server holds, not only what was asked for) */
+    keepSignedIn: boolean;
+    /** Logs in, as a session that stays if "keep me signed in" is on for this device */
     login: (username: string, password: string) => Promise<void>;
     logout: () => Promise<void>;
+    setKeepSignedIn: (keep: boolean) => Promise<void>;
     status: AuthStatus;
     username: string | null;
 }
@@ -39,15 +46,17 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }): JSX.Element => {
     const [status, setStatus] = useState<AuthStatus>('loading');
     const [username, setUsername] = useState<string | null>(null);
+    const [keepSignedIn, setKept] = useState<boolean>(false);
 
     useEffect(() => {
         let cancelled = false;
-        AuthAPI.getSession().then((user) => {
+        AuthAPI.getSession().then((session) => {
             if (cancelled) {
                 return;
             }
-            setUsername(user);
-            setStatus(user ? 'authenticated' : 'anonymous');
+            setUsername(session?.username ?? null);
+            setKept(session?.keepSignedIn ?? false);
+            setStatus(session ? 'authenticated' : 'anonymous');
         });
         return () => {
             cancelled = true;
@@ -55,18 +64,31 @@ const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }): JS
     }, []);
 
     const login = useCallback(async (name: string, password: string): Promise<void> => {
-        const user = await AuthAPI.login(name, password);
-        setUsername(user);
+        const session = await AuthAPI.login(name, password, getSettings().keepSignedIn);
+        setUsername(session.username);
+        setKept(session.keepSignedIn);
         setStatus('authenticated');
+    }, []);
+
+    const setKeepSignedIn = useCallback(async (keep: boolean): Promise<void> => {
+        const kept = await AuthAPI.setKeepSignedIn(keep);
+        if (kept !== null) {
+            setKept(kept);
+            updateSettings({ keepSignedIn: kept }); // The next login on this device asks for the same
+        }
     }, []);
 
     const logout = useCallback(async (): Promise<void> => {
         await AuthAPI.logout();
         setUsername(null);
+        setKept(false);
         setStatus('anonymous');
     }, []);
 
-    const value = useMemo(() => ({ login, logout, status, username }), [login, logout, status, username]);
+    const value = useMemo(
+        () => ({ keepSignedIn, login, logout, setKeepSignedIn, status, username }),
+        [keepSignedIn, login, logout, setKeepSignedIn, status, username]
+    );
 
     return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
