@@ -46,8 +46,8 @@ def read_users() -> tuple:
 
 def sync(db) -> int:
     """
-    Makes the User entries match users.json: new users are added with their id as the entry id, a user that is gone from the
-    file is kept but no longer active. Returns the number of changes.
+    Makes the User entries match users.json: new users are added with their id as the entry id and a user that is gone from the
+    file is deleted (what it owned in the apps is removed by the admin dashboard). Returns the number of changes.
     """
     try:
         users, legacy_owner = read_users()
@@ -65,9 +65,9 @@ def sync(db) -> int:
             db.update('User', user['id'], wanted)
             changes += 1
     ids = {user['id'] for user in users.values()}
-    for user_id, row in known.items():
-        if user_id not in ids and row.get('active'):
-            db.update('User', user_id, {'active': False})
+    for user_id in known:
+        if users and user_id not in ids: # An empty file is never taken as "everybody is gone"
+            db.delete('User', user_id)
             changes += 1
     return changes
 

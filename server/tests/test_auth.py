@@ -448,19 +448,23 @@ def test_admin_assertion_format_matches_the_data_servers():
 @pytest.fixture
 def database(tmp_path):
     """A stand-in for an HSDB server that records what it was asked, published like a real one."""
-    requests = []
+
+    class Requests(list):
+        owners: dict = {}
+
+    requests = Requests()
 
     class Handler(BaseHTTPRequestHandler):
         def _answer(self):
             length = int(self.headers.get("Content-Length") or 0)
             requests.append((self.command, self.path, self.headers.get("X-Homepie-Admin-Assertion"), self.rfile.read(length)))
-            body = json.dumps({"models": {"Note": {"count": 1, "schema": {}}}, "read_only": False, "rows": [], "total": 0}).encode()
+            body = json.dumps({"models": {"Note": {"count": 1, "schema": {}}}, "read_only": False, "rows": [], "total": 0, "owners": requests.owners, "deleted": {"Note": 1}}).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
 
-        do_DELETE = do_GET = do_PATCH = _answer
+        do_DELETE = do_GET = do_PATCH = do_POST = _answer
 
         def log_message(self, *args):
             pass
@@ -551,3 +555,96 @@ def test_a_published_address_must_be_this_machine(admin_client, tmp_path):
 def test_nobody_registers_the_name_of_an_administrator(settings, store):
     client = TestClient(create_app(replace(settings, admins=frozenset({"root"}))), base_url="https://homepie.net")
     assert register(client, username="Root").status_code == 409
+
+
+def user_id_of(store, username):
+    return next(user_id for name, user_id, _ in store.list() if name == username)
+
+
+def test_only_administrators_manage_users(admin_client, database):
+    assert admin_client.get("/api/admin/users").status_code == 401
+    login(admin_client, "someone")
+    assert admin_client.get("/api/admin/users").status_code == 403
+    assert admin_client.patch("/api/admin/users/abc", json={"unblock": True}, headers=HEADERS).status_code == 403
+    assert admin_client.delete("/api/admin/users/abc", headers=HEADERS).status_code == 403
+    assert admin_client.delete("/api/admin/orphans", headers=HEADERS).status_code == 403
+    assert admin_client.post("/api/admin/db/lockkliye/Note/bulk-delete", json={"ids": ["a"]}, headers=HEADERS).status_code == 403
+    assert database == []
+
+
+def test_the_user_list_shows_whose_data_is_where(admin_client, database, store):
+    someone = user_id_of(store, "someone")
+    database.owners = {someone: {"Note": 2}, "ghost": {"Note": 1}, "": {"Note": 4}}
+    login(admin_client, "burak")
+    answer = admin_client.get("/api/admin/users").json()
+    users = {entry["username"]: entry for entry in answer["users"]}
+    assert users["burak"]["admin"] is True and users["someone"]["admin"] is False
+    assert users["someone"]["data"] == {"lockkliye": {"Note": 2}}
+    assert answer["orphans"] == {"ghost": {"lockkliye": {"Note": 1}}} # Entries without any owner are nobody's to delete
+
+
+def test_an_administrator_edits_a_user(admin_client, store):
+    login(admin_client, "burak")
+    someone = user_id_of(store, "someone")
+    path = f"/api/admin/users/{someone}"
+    assert admin_client.patch(path, json={"username": "Renamed"}, headers=HEADERS).json()["username"] == "renamed"
+    assert store.get("renamed").id == someone and store.get("someone") is None
+    assert admin_client.patch(path, json={"username": "burak"}, headers=HEADERS).status_code == 400 # Administrators are listed by name
+    store.add("third", PASSWORD)
+    assert admin_client.patch(path, json={"username": "third"}, headers=HEADERS).status_code == 409
+    assert admin_client.patch(path, json={"username": "no spaces"}, headers=HEADERS).status_code == 400
+    before = store.get("renamed").stamp
+    assert admin_client.patch(path, json={"password": "another-long-password"}, headers=HEADERS).status_code == 200
+    assert store.get("renamed").stamp != before
+    assert admin_client.patch(path, json={"password": "x"}, headers=HEADERS).status_code == 400
+    burak = user_id_of(store, "burak")
+    assert admin_client.patch(f"/api/admin/users/{burak}", json={"username": "boss"}, headers=HEADERS).status_code == 400
+    assert admin_client.patch("/api/admin/users/unknown", json={}, headers=HEADERS).status_code == 404
+    assert admin_client.patch(path, json={}, headers={"Origin": "https://evil.example"}).status_code == 403
+
+
+def test_a_blocked_user_can_be_unblocked(admin_client, store):
+    for _ in range(3):
+        login(admin_client, "someone", password="wrong-password-here")
+    assert login(admin_client, "someone").status_code == 429
+    login(admin_client, "burak")
+    assert admin_client.patch(f"/api/admin/users/{user_id_of(store, 'someone')}", json={"unblock": True}, headers=HEADERS).status_code == 200
+    admin_client.cookies.clear()
+    assert login(admin_client, "someone").status_code == 200
+
+
+def test_deleting_a_user_deletes_its_data_everywhere(admin_client, database, store):
+    someone = user_id_of(store, "someone")
+    login(admin_client, "burak")
+    answer = admin_client.delete(f"/api/admin/users/{someone}", headers=HEADERS)
+    assert answer.status_code == 200 and answer.json()["data"] == {"lockkliye": {"Note": 1}}
+    assert store.get("someone") is None
+    purges = [json.loads(body) for command, path, _, body in database if command == "POST" and path == "/hsdb-admin/purge"]
+    assert purges == [{"owners": [someone]}]
+    burak = user_id_of(store, "burak")
+    assert admin_client.delete(f"/api/admin/users/{burak}", headers=HEADERS).status_code == 400
+    assert store.get("burak") is not None
+
+
+def test_a_user_is_kept_while_its_data_cannot_be_deleted(admin_client, store, tmp_path):
+    login(admin_client, "burak")
+    (tmp_path / "hsdb" / "lockkliye" / "runtime" / "server.json").write_text(json.dumps({"host": "127.0.0.1", "port": 9}))
+    answer = admin_client.delete(f"/api/admin/users/{user_id_of(store, 'someone')}", headers=HEADERS)
+    assert answer.status_code == 502 and "lockkliye" in answer.json()["detail"]
+    assert store.get("someone") is not None
+
+
+def test_orphaned_data_is_deleted_without_touching_existing_users(admin_client, database, store):
+    database.owners = {user_id_of(store, "someone"): {"Note": 2}, "ghost": {"Note": 1}, "": {"Note": 4}}
+    login(admin_client, "burak")
+    assert admin_client.delete("/api/admin/orphans", headers=HEADERS).json()["owners"] == 1
+    assert [json.loads(body) for command, path, _, body in database if path == "/hsdb-admin/purge"] == [{"owners": ["ghost"]}]
+
+
+def test_many_entries_are_deleted_at_once(admin_client, database):
+    login(admin_client, "burak")
+    assert admin_client.post("/api/admin/db/lockkliye/Note/bulk-delete", json={"ids": ["a", "b"]}, headers=HEADERS).status_code == 200
+    assert (database[-1][0], database[-1][1], json.loads(database[-1][3])) == ("POST", "/hsdb-admin/Note/bulk-delete", {"ids": ["a", "b"]})
+    for bad in ({"ids": []}, {"ids": ["a/b"]}, {"ids": "a"}, {"ids": ["a"] * 501}, {}):
+        assert admin_client.post("/api/admin/db/lockkliye/Note/bulk-delete", json=bad, headers=HEADERS).status_code == 400
+    assert admin_client.post("/api/admin/db/lockkliye/Note/bulk-delete", json={"ids": ["a"]}, headers={"Origin": "https://evil.example"}).status_code == 403

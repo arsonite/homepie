@@ -109,6 +109,24 @@
         margin-bottom: 1.25rem;
     }
 
+    .db-admin-success {
+        margin-bottom: 1rem;
+        padding: 0.6rem 0.9rem;
+        color: $global_homepie_accent;
+        background: rgba(47, 224, 142, 0.12);
+        border: 1px solid rgba(47, 224, 142, 0.4);
+        border-radius: 0.5rem;
+    }
+
+    .db-admin-selection {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1rem;
+        align-items: center;
+        min-height: 2.5rem;
+        margin-bottom: 0.75rem;
+    }
+
     .tea-table__pagination {
         background: transparent;
     }
@@ -124,6 +142,16 @@
         .db-admin-actions {
             width: 1%;
             text-align: right;
+        }
+
+        .db-admin-check {
+            width: 1%;
+        }
+
+        .db-admin-row-actions {
+            display: flex;
+            gap: 0.5rem;
+            justify-content: flex-end;
         }
     }
 }

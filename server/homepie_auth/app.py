@@ -298,6 +298,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         logger=logger,
         settings=settings,
         username_of=session_username,
+        failed_attempts=failed_attempts,
+        users=users,
         users_by_id=lambda: {user_id: name for name, user_id, _ in users.list()},
     )
 

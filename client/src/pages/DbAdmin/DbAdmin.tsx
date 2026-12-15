@@ -25,14 +25,19 @@ import type { AdminAttribute, AdminDatabase, AdminOverview, AdminPage, AdminRow 
 
 // Components
 import { TeaButton } from '@teatype/components/input/TeaButton';
+import { TeaCheckbox } from '@teatype/components/input/TeaCheckbox';
 import { TeaInput, TeaSelect, TeaTextarea } from '@teatype/components/input/TeaInput';
 import { TeaModal } from '@teatype/components/TeaModal';
 import TeaTable, { TeaTablePagination } from '@teatype/components/TeaTable';
+
+import UsersAdmin from './UsersAdmin.tsx';
 
 // Style
 import './_style/DbAdmin.scss';
 
 const PAGE_SIZE = 25;
+/** The tab of the user administration, no database has this name (they are lowercase words) */
+const USERS_TAB = '@users';
 const SEARCH_DELAY_MS = 300;
 /** Never edited by hand: identity, bookkeeping and the owner (the server refuses them as well) */
 const LOCKED_ATTRIBUTES = new Set(['created_at', 'id', 'updated_at', 'user_id']);
@@ -208,13 +213,17 @@ const DbAdmin: React.FC = (): React.JSX.Element => {
     const [loading, setLoading] = useState<boolean>(false);
     const [error, setError] = useState<string | null>(null);
     const [selected, setSelected] = useState<AdminRow | null>(null);
+    const [checked, setChecked] = useState<Set<string>>(new Set());
+    const [confirmingBulk, setConfirmingBulk] = useState<boolean>(false);
+    const [bulkBusy, setBulkBusy] = useState<boolean>(false);
+    const [notice, setNotice] = useState<string | null>(null);
 
     const loadOverview = useCallback(async () => {
         try {
             const next = await AdminAPI.getOverview();
             setOverview(next);
             setError(null);
-            setDbName((current) => (next.databases.some((database) => database.name === current) ? current : (next.databases.find((database) => database.online) ?? next.databases[0])?.name ?? ''));
+            setDbName((current) => (current === USERS_TAB || next.databases.some((database) => database.name === current) ? current : (next.databases.find((database) => database.online) ?? next.databases[0])?.name ?? ''));
         } catch (failure) {
             setError((failure as Error).message);
         }
@@ -234,6 +243,13 @@ const DbAdmin: React.FC = (): React.JSX.Element => {
         setPage(1);
         setOwner('');
     }, [dbName]);
+
+    // What is ticked belongs to one list, never carry it over to another
+    useEffect(() => {
+        setChecked(new Set());
+        setConfirmingBulk(false);
+        setNotice(null);
+    }, [dbName, model, owner, page, query]);
 
     useEffect(() => {
         const timer = window.setTimeout(() => {
@@ -263,9 +279,19 @@ const DbAdmin: React.FC = (): React.JSX.Element => {
         void loadEntries();
     }, [loadEntries]);
 
+    const toggle = useCallback((id: string, on: boolean) => {
+        setChecked((current) => {
+            const next = new Set(current);
+            if (on) next.add(id);
+            else next.delete(id);
+            return next;
+        });
+    }, []);
+
     const columns = useMemo(() => {
         const attributes = Object.entries(database?.models[model]?.schema.attributes ?? {}).filter(([name, attribute]) => !LOCKED_ATTRIBUTES.has(name) && !attribute.raw_file).slice(0, MAX_COLUMNS);
         return [
+            ...(database?.read_only ? [] : [{ className: 'db-admin-check', header: '', key: 'select', render: (row: AdminRow) => <TeaCheckbox checked={checked.has(row.id)} onChange={(on) => toggle(row.id, on)} /> }]),
             ...attributes.map(([name]) => ({ header: name, key: name, render: (row: AdminRow) => shorten(row[name]) })),
             { header: 'owner', key: 'owner', render: (row: AdminRow) => (typeof row.user_id === 'string' ? overview?.users[row.user_id] ?? row.user_id : '') },
             { header: 'created', key: 'created_at', render: (row: AdminRow) => formatDate(row.created_at) },
@@ -280,7 +306,7 @@ const DbAdmin: React.FC = (): React.JSX.Element => {
                 ),
             },
         ];
-    }, [database, model, overview]);
+    }, [checked, database, model, overview, toggle]);
 
     const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
     const users = overview?.users ?? {};
@@ -289,6 +315,27 @@ const DbAdmin: React.FC = (): React.JSX.Element => {
         setSelected(null);
         void loadEntries();
         void loadOverview(); // The counts
+    };
+
+    const rows = data?.rows ?? [];
+    const allChecked = rows.length > 0 && rows.every((row) => checked.has(row.id));
+
+    const removeChecked = async () => {
+        if (!database) return;
+        setBulkBusy(true);
+        try {
+            const result = await AdminAPI.deleteEntries(database.name, model, [...checked]);
+            setNotice(`${result.deleted} deleted${result.failed.length ? `, ${result.failed.length} failed: ${result.failed[0].error}` : ''}`);
+            setError(null);
+        } catch (failure) {
+            setError((failure as Error).message);
+        } finally {
+            setBulkBusy(false);
+            setChecked(new Set());
+            setConfirmingBulk(false);
+            void loadEntries();
+            void loadOverview();
+        }
     };
 
     return (
@@ -300,6 +347,7 @@ const DbAdmin: React.FC = (): React.JSX.Element => {
             </header>
 
             {error ? <p className='db-admin-error' role='alert'>{error}</p> : null}
+            {notice ? <p className='db-admin-success' role='status'>{notice}</p> : null}
 
             <div id='db-admin-tabs' role='tablist'>
                 {overview?.databases.map((candidate) => (
@@ -315,13 +363,18 @@ const DbAdmin: React.FC = (): React.JSX.Element => {
                         {candidate.online ? null : <small>offline</small>}
                     </button>
                 ))}
+                <button aria-selected={dbName === USERS_TAB} className={`db-admin-tab${dbName === USERS_TAB ? ' active' : ''}`} onClick={() => setDbName(USERS_TAB)} role='tab' type='button'>
+                    users
+                </button>
             </div>
+
+            {dbName === USERS_TAB ? <UsersAdmin /> : null}
 
             {database && !database.online ? (
                 <p className='db-admin-note'>This database is not running, or has to be restarted to be administrable (scripts/start server --detached in its repository).</p>
             ) : null}
 
-            {database?.online ? (
+            {dbName !== USERS_TAB && database?.online ? (
                 <>
                     <div id='db-admin-filters'>
                         <TeaSelect
@@ -339,10 +392,30 @@ const DbAdmin: React.FC = (): React.JSX.Element => {
                         <TeaInput label='Search' onChange={(event) => setSearch(event.target.value)} placeholder='Text in any value' value={search} />
                     </div>
 
+                    {database.read_only ? null : (
+                        <div className='db-admin-selection'>
+                            <TeaCheckbox checked={allChecked} disabled={rows.length === 0} label='Select this page' onChange={(on) => setChecked(on ? new Set(rows.map((row) => row.id)) : new Set())} />
+                            {checked.size > 0 ? (
+                                confirmingBulk ? (
+                                    <>
+                                        <span className='db-admin-confirm'>Delete {checked.size} entries for good?</span>
+                                        <TeaButton disabled={bulkBusy} onClick={() => setConfirmingBulk(false)} size='small'>Cancel</TeaButton>
+                                        <TeaButton loading={bulkBusy} onClick={() => void removeChecked()} size='small' theme='danger'>Yes, delete</TeaButton>
+                                    </>
+                                ) : (
+                                    <>
+                                        <span>{checked.size} selected</span>
+                                        <TeaButton onClick={() => setConfirmingBulk(true)} size='small' theme='danger'>Delete selected</TeaButton>
+                                    </>
+                                )
+                            ) : null}
+                        </div>
+                    )}
+
                     <TeaTable<AdminRow>
                         className='db-admin-table'
                         columns={columns}
-                        data={data?.rows ?? []}
+                        data={rows}
                         emptyMessage='No entries'
                         keyExtractor={(row) => row.id}
                         loading={loading}

@@ -184,8 +184,17 @@ How it is built, and why it is safe:
     request (and the `Origin` for changes). Edits keep an entry with its owner, an owner cannot be changed from here.
 -   The values are checked against the model before they are stored (also for the apps' own API now): a wrong type is
     answered with `400` instead of being saved and making the entry unloadable at the next start.
+-   **Mass deletion**: tick entries (or *Select this page*) and use *Delete selected*, after a confirmation. Up to 500 per
+    request (`POST /api/admin/db/<db>/<Model>/bulk-delete`), failures are reported per entry.
+-   **Users tab**: lists the users with what they own per database. *Edit* renames a user (not administrators, they are
+    listed by name), sets a new password (ends its sessions) and *Unblock* clears the 10 minute block after wrong
+    passwords. *Delete* (type the name to confirm) removes the user and everything it owns in every database
+    (`/hsdb-admin/purge`). It is refused, and the user kept, while a database is not running, because its data would be
+    left behind. Administrators cannot be deleted. *Orphaned data* (entries of owners that are not users any more) is
+    listed and can be deleted; entries without any owner are shown in none of this and never deleted.
 -   The `homepie` database (the user list) is **read-only** here. It is mirrored from `users.json` every few seconds, so
-    an edit would silently be undone. Manage users with `manage-users`.
+    an edit would silently be undone. Users are managed in the Users tab or with `manage-users`; a user that is gone from
+    `users.json` is removed from the mirror, too.
 
 An HSDB server needs a restart once to get the admin plane (`scripts/start server --detached` in its repository,
 `scripts/users-db/start --detached` here); until then its tab says *offline*. `deploy nginx` applies the

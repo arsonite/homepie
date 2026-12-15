@@ -131,6 +131,18 @@ class UserStore:
             old = raw["users"][username]
             raw["users"][username] = self._entry(password, old.get("created_at", ""), old.get("id") or uuid.uuid4().hex)
 
+    def rename(self, username: str, new_username: str) -> str:
+        """Keeps the id, the password and the date. The sessions of the old name end, they are bound to the name."""
+        username = normalize_username(username)
+        new_username = validate_username(new_username)
+        with self._transaction() as raw:
+            if username not in raw["users"]:
+                raise UserError(f"User '{username}' does not exist.")
+            if new_username != username and new_username in raw["users"]:
+                raise UserError(f"User '{new_username}' already exists.")
+            raw["users"][new_username] = raw["users"].pop(username)
+        return new_username
+
     def delete(self, username: str) -> None:
         username = normalize_username(username)
         with self._transaction() as raw:

@@ -20,7 +20,7 @@
  * administrators, whatever this client shows.
  */
 
-const ADMIN_API_ROUTE = '/api/admin/db';
+const ADMIN_API_ROUTE = '/api/admin';
 
 interface AdminAttribute {
     computed: boolean;
@@ -87,20 +87,54 @@ const request = async <T,>(path: string, init: RequestInit = {}): Promise<T> => 
     return (await response.json()) as T;
 };
 
-const getOverview = (): Promise<AdminOverview> => request<AdminOverview>('');
+const getOverview = (): Promise<AdminOverview> => request<AdminOverview>('/db');
 
 const getEntries = (db: string, model: string, params: { limit: number; offset: number; owner: string; q: string }): Promise<AdminPage> => {
     const query = new URLSearchParams({ limit: String(params.limit), offset: String(params.offset) });
     if (params.owner) query.set('owner', params.owner);
     if (params.q) query.set('q', params.q);
-    return request<AdminPage>(`/${encodeURIComponent(db)}/${encodeURIComponent(model)}?${query}`);
+    return request<AdminPage>(`/db/${encodeURIComponent(db)}/${encodeURIComponent(model)}?${query}`);
 };
 
 const updateEntry = (db: string, model: string, id: string, changes: Record<string, unknown>): Promise<AdminRow> =>
-    request<AdminRow>(`/${encodeURIComponent(db)}/${encodeURIComponent(model)}/${encodeURIComponent(id)}`, { body: JSON.stringify(changes), method: 'PATCH' });
+    request<AdminRow>(`/db/${encodeURIComponent(db)}/${encodeURIComponent(model)}/${encodeURIComponent(id)}`, { body: JSON.stringify(changes), method: 'PATCH' });
 
 const deleteEntry = (db: string, model: string, id: string): Promise<{ deleted: boolean }> =>
-    request(`/${encodeURIComponent(db)}/${encodeURIComponent(model)}/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    request(`/db/${encodeURIComponent(db)}/${encodeURIComponent(model)}/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
-export { AdminError, deleteEntry, getEntries, getOverview, updateEntry };
-export type { AdminAttribute, AdminDatabase, AdminModel, AdminOverview, AdminPage, AdminRow };
+const deleteEntries = (db: string, model: string, ids: string[]): Promise<{ deleted: number; failed: { error: string; id: string }[] }> =>
+    request(`/db/${encodeURIComponent(db)}/${encodeURIComponent(model)}/bulk-delete`, { body: JSON.stringify({ ids }), method: 'POST' });
+
+/** database -> model -> entries */
+type AdminData = Record<string, Record<string, number>>;
+
+interface AdminUser {
+    admin: boolean;
+    /** Seconds the user is still blocked after too many wrong passwords, 0 if not */
+    blocked_for: number;
+    created_at: string;
+    /** What the user owns, per database */
+    data: AdminData;
+    id: string;
+    username: string;
+}
+
+interface AdminUsers {
+    /** Owners of entries that are no longer users, by owner id */
+    orphans: Record<string, AdminData>;
+    /** Databases that could not be asked, their data can not be counted nor deleted */
+    unreachable: string[];
+    users: AdminUser[];
+}
+
+const getUsers = (): Promise<AdminUsers> => request<AdminUsers>('/users');
+
+const updateUser = (id: string, changes: { password?: string; unblock?: boolean; username?: string }): Promise<unknown> =>
+    request(`/users/${encodeURIComponent(id)}`, { body: JSON.stringify(changes), method: 'PATCH' });
+
+const deleteUser = (id: string): Promise<{ data: AdminData; deleted: boolean }> => request(`/users/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+const deleteOrphans = (): Promise<{ deleted: AdminData; owners: number }> => request('/orphans', { method: 'DELETE' });
+
+export { AdminError, deleteEntries, deleteEntry, deleteOrphans, deleteUser, getEntries, getOverview, getUsers, updateEntry, updateUser };
+export type { AdminAttribute, AdminData, AdminDatabase, AdminModel, AdminOverview, AdminPage, AdminRow, AdminUser, AdminUsers };
